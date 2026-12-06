@@ -98,6 +98,9 @@ to `[*_min, *_max]`.
 - `speeds`, `beeline_factor`: travel-time estimates used to schedule
   departures (`distance * beeline_factor / speed`).
 - `vehicle_type`: type id of vehicles given to car users.
+- `activity_modes`: modes every activity link must allow; zone links that
+  lack one are never chosen (e.g. `[:car, :walk]` keeps activities off
+  rail-only and motorway links).
 """
 Base.@kwdef mutable struct SynthPopConfig
     sample_fraction::Float64 = 1.0
@@ -135,6 +138,7 @@ Base.@kwdef mutable struct SynthPopConfig
     speeds::Dict{Symbol,Float64} = Dict(:walk => 1.34, :bike => 4.17, :car => 8.3, :ride => 8.3, :pt => 5.0)
     beeline_factor::Float64 = 1.3
     vehicle_type::Symbol = :car
+    activity_modes::Vector{Symbol} = [:car]
 end
 
 # --- sampling helpers -------------------------------------------------------
@@ -144,6 +148,14 @@ struct _Pool
     cum::Vector{Float64}
 end
 _pool(links, weights) = _Pool(links, cumsum(weights))
+
+function _activity_pool(net::Network, cfg, z, links, weights, what)
+    keep = [all(m -> hasmode(net.links[l], m), cfg.activity_modes) for l in links]
+    all(keep) && return _pool(links, weights)
+    (any(keep) && sum(weights[keep]) > 0) ||
+        throw(ArgumentError("zone $(z.id): no $what link allows all of $(cfg.activity_modes)"))
+    return _pool(links[keep], weights[keep])
+end
 _draw(rng::AbstractRNG, p::_Pool) = p.links[min(searchsortedfirst(p.cum, rand(rng) * p.cum[end]), length(p.links))]
 
 function _draw_index(rng::AbstractRNG, w::AbstractVector{<:Real})
@@ -400,8 +412,10 @@ function generate_population(zones::AbstractVector{Zone}, gateways::AbstractVect
     length(cfg.secondary_types) == length(cfg.secondary_weights) ||
         throw(ArgumentError("secondary_types and secondary_weights differ in length"))
     nz = length(zones)
-    pools = [(home = _pool(z.home_links, z.home_weights), work = _pool(z.work_links, z.work_weights),
-              shop = _pool(z.shop_links, z.shop_weights), leisure = _pool(z.leisure_links, z.leisure_weights))
+    pools = [(home = _activity_pool(net, cfg, z, z.home_links, z.home_weights, "home"),
+              work = _activity_pool(net, cfg, z, z.work_links, z.work_weights, "work"),
+              shop = _activity_pool(net, cfg, z, z.shop_links, z.shop_weights, "shop"),
+              leisure = _activity_pool(net, cfg, z, z.leisure_links, z.leisure_weights, "leisure"))
              for z in zones]
     D = zone_distances(zones, net)
     jobs = [z.jobs for z in zones]

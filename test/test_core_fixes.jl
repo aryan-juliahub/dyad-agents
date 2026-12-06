@@ -211,6 +211,29 @@ end
     @test generate_freight_demand(z; rng) isa Vector{FreightDemand}
 end
 
+@testset "core: activities only on links every activity mode can use" begin
+    net = Network()
+    for (i, x) in enumerate((0.0, 100.0, 200.0))
+        add_node!(net, "n$i", x, 0.0)
+    end
+    road = add_link!(net, "road", "n1", "n2"; length_m = 100, freespeed_mps = 10, capacity_vph = 1000,
+                     modes = (:car, :walk))
+    rail = add_link!(net, "rail", "n2", "n3"; length_m = 100, freespeed_mps = 10, capacity_vph = 1000,
+                     modes = (:rail,))
+    path = add_link!(net, "path", "n3", "n2"; length_m = 100, freespeed_mps = 10, capacity_vph = 1000,
+                     modes = (:walk,))
+    z = [Zone("Z"; population = 300, jobs = 100, workers = 150, home_links = [road, rail, path],
+              home_weights = [1.0, 50.0, 50.0])]
+    acts(pop) = [e.link for p in pop.persons for e in selected_plan(p).elements if e isa Activity]
+    pop = generate_population(z, Gateway[], net, SynthPopConfig(); rng = StableRNG(5))
+    @test !isempty(acts(pop))
+    @test all(==(road), acts(pop))
+    walkers = generate_population(z, Gateway[], net, SynthPopConfig(activity_modes = [:walk]); rng = StableRNG(5))
+    @test Set(acts(walkers)) == Set([road, path])
+    @test_throws ArgumentError generate_population(z, Gateway[], net, SynthPopConfig(activity_modes = [:bus]);
+                                                   rng = StableRNG(5))
+end
+
 @testset "core: population JSON, gzip-compressed" begin
     net = bottleneck_network()
     pop = Population()
@@ -224,4 +247,21 @@ end
     @test num_persons(a) == num_persons(b) == 3
     @test [selected_plan(p).elements[1].end_time for p in a.persons] == [100.0, 110.0, 120.0]
     @test [selected_plan(p).elements[2].route for p in a.persons] == [selected_plan(p).elements[2].route for p in b.persons]
+end
+
+@testset "core: Lisbon sample has no activity off the car and walk network" begin
+    dir = joinpath(@__DIR__, "..", "scenarios", "lisbon")
+    gz = joinpath(dir, "population", "lisbon_10pct.json.gz")
+    net = read_network_csv(joinpath(dir, "network", "nodes.csv.gz"), joinpath(dir, "network", "links.csv.gz"))
+    gw = DyadAgents.CSV.File(joinpath(dir, "network", "gateways.csv"); types = String)
+    gateway_links = Set(link_id(net, l) for r in gw for l in (r.entry_link, r.exit_link))
+    pop = read_population_json(gz, net)
+    @test num_persons(pop) == 86_821
+    off = 0
+    for p in pop.persons, e in selected_plan(p).elements
+        e isa Activity && !(e.link in gateway_links) || continue
+        l = net.links[e.link]
+        off += !(hasmode(l, :car) && hasmode(l, :walk))
+    end
+    @test off == 0
 end
