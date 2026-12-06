@@ -33,6 +33,7 @@ include("services.jl")
 include("replanning.jl")
 include("output.jl")
 include("toy.jl")
+include("synthpop.jl")
 include("coupling.jl")
 
 end

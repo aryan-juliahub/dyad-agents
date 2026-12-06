@@ -11,4 +11,5 @@ using Test
     include("test_qsim.jl")
     include("test_routing.jl")
     include("test_transit_schedule.jl")
+    include("test_synthpop.jl")
 end
