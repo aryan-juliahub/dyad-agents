@@ -48,8 +48,9 @@ they snap to the nearest edge link with `snap_m` of about 2.7 km.
 ## Public transport (GTFS, not committed)
 
 The Metro de Lisboa and Carris feeds are published openly but carry no
-licence, so neither the feeds nor anything derived from them is in the
-repository. Fetch them locally:
+licence, so neither the feeds nor tabular data derived from them is in
+the repository; only rendered figures of the simulated vehicles are (see
+`ATTRIBUTION.md`). Fetch them locally:
 
 ```sh
 julia scenarios/lisbon/fetch_gtfs.jl          # both, or name one: metro | carris

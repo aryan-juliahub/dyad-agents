@@ -9,7 +9,10 @@ captions for set-up and caveats.
   `congestion_peak.png`): road network, Metro rail links and the city
   boundary are derived from OpenStreetMap, © OpenStreetMap contributors,
   ODbL 1.0 (https://www.openstreetmap.org/copyright).
-- Metro trains and loads come from simulating the operators' GTFS
-  timetables, which are not redistributed here (see
-  `scenarios/lisbon/ATTRIBUTION.md`).
+- Transit vehicles in the animation (`lisbon_agents_day.*`,
+  `hero_agents.png`) and the Metro load figure (`metro_load.png`) are
+  simulated from Metro de Lisboa and Carris GTFS timetables; the feeds
+  themselves are not redistributed (download with
+  `scenarios/lisbon/fetch_gtfs.jl`). No tabular data derived from them is
+  committed; see `scenarios/lisbon/ATTRIBUTION.md`.
 - Font: Inter (SIL Open Font License), when available locally.

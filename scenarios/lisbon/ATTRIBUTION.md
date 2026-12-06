@@ -13,6 +13,13 @@
 Metro de Lisboa GTFS (https://www.metrolisboa.pt/google_transit/googleTransit.zip)
 and Carris GTFS (https://gateway.carris.pt/gateway/gtfs/api/v2.8/GTFS) are
 published by the operators with no stated licence ("public, which does not
-mean free"). `fetch_gtfs.jl` downloads them for local use; neither the feeds
-nor data derived from them are committed. The Metro rail links are built
-from OSM, not from the GTFS.
+mean free"). `fetch_gtfs.jl` downloads them for local use. Neither the
+feeds nor tabular data derived from them (stops, timetables, loads,
+boardings) are committed. The Metro rail links are built from OSM, not
+from the GTFS.
+
+Transit vehicles in the animation and the Metro load figure in `assets/`
+are simulated from Metro de Lisboa and Carris GTFS timetables; the feeds
+themselves are not redistributed (download with
+`scenarios/lisbon/fetch_gtfs.jl`). Those rendered images are the only
+committed material derived from the feeds.
