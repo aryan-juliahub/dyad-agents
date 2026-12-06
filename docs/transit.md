@@ -85,6 +85,13 @@ or `:teleport`), with planned times.
 | `ControllerEvent :pt_alight` | person, stop, route, line, pos, distance_m |
 | `ControllerEvent :denied_boarding` | person, stop, route, line |
 | `ControllerEvent :vehicle_at_stop` | stop, route, line, pos, scheduled, delay, alighted, boarded, load |
+| `ControllerEvent :vehicle_leaves_stop` | stop, route, line, pos, boarded, load |
+
+`:vehicle_at_stop` counts boardings and load when the vehicle arrives.
+Passengers who reach the stop while the doors are open (at the first stop,
+while the vehicle waits for its departure time) board later, so
+`:vehicle_leaves_stop` carries all boardings of the stop and the load the
+vehicle departs with. It is not emitted at the last stop of a run.
 
 `VehicleArrivesStop`/`VehicleDepartsStop` (tag `:pt_stop`) mark the dwell.
 

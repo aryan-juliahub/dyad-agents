@@ -263,6 +263,7 @@ mutable struct _TVehicle
     phase::Symbol
     t0::Float64
     onboard::Vector{Int32}
+    nboard::Int
 end
 
 mutable struct _Passenger
@@ -297,7 +298,8 @@ alights, transfers, walks to the destination and resumes the plan.
 
 Reports `PersonEntersVehicle`/`PersonLeavesVehicle` and
 `ControllerEvent`s `:waiting_for_pt`, `:pt_board`, `:pt_alight`,
-`:denied_boarding` and `:vehicle_at_stop`; see [`TransitStats`](@ref).
+`:denied_boarding`, `:vehicle_at_stop` (counts at arrival) and
+`:vehicle_leaves_stop` (boardings over the whole stop, load at departure); see [`TransitStats`](@ref).
 """
 mutable struct TransitEngine <: VehicleController
     schedule::TransitSchedule
@@ -338,7 +340,7 @@ function TransitEngine(sim::QSim, s::TransitSchedule; config::TransitConfig = Tr
             t1 = r1.departures[block[1][2]].time + r1.departure_offsets[1] - config.start_lead
             v = add_dynamic_vehicle!(sim, e, vt; start_link = r1.links[1], mode = netmode,
                                      start_time = max(t1, sim_time(sim)))
-            e.vehicles[v] = _TVehicle(vt.capacity, block, 0, 0, :next_trip, NaN, Int32[])
+            e.vehicles[v] = _TVehicle(vt.capacity, block, 0, 0, :next_trip, NaN, Int32[], 0)
         end
     end
     set_departure_handler!(sim, mode, e)
@@ -503,6 +505,7 @@ function _board!(e::TransitEngine, sim, v::Int32, s::_TVehicle, route::TransitRo
             p.board_route = route.id
             p.board_pos = s.k
             nb += 1
+            s.nboard += 1
             emit!(sim, PersonEntersVehicle(t, p.person, v))
             emit!(sim, ControllerEvent(t, v, :pt_board, (person = p.person, stop = stop, route = route.id,
                                                          line = route.line, pos = s.k, wait = t - p.since)))
@@ -540,6 +543,7 @@ function _serve_stop!(e::TransitEngine, sim, v::Int32, s::_TVehicle, route::Tran
     k = s.k
     last = k == length(route.stops)
     na = _alight!(e, sim, v, s, route, t)
+    s.nboard = 0
     nb = last ? 0 : _board!(e, sim, v, s, route, t)
     dwell = max(cfg.min_dwell, nb * cfg.t_board + na * cfg.t_alight)
     sched = s.t0 + route.arrival_offsets[k]
@@ -575,6 +579,9 @@ function on_idle(e::TransitEngine, sim, v, t)
                 continue
             end
             filter!(!=(v), e.at_stop[route.stops[s.k]])
+            emit!(sim, ControllerEvent(t, v, :vehicle_leaves_stop, (stop = route.stops[s.k], route = route.id,
+                                                                   line = route.line, pos = s.k, boarded = s.nboard,
+                                                                   load = length(s.onboard))))
             a, b = route.stop_index[s.k], route.stop_index[s.k+1]
             s.k += 1
             s.phase = :arriving

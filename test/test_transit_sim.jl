@@ -138,6 +138,23 @@ end
         @test v3 == [22800.0, 23050.0 + 40, 23300.0 + 40 + 30]  # 20 board (40 s), 20 alight (30 s)
     end
 
+    @testset "departure load counts passengers who board during the stop" begin
+        # One run: at S1 21540–21600 (start_lead 60), at S2 21850–21865
+        # (min_dwell 15 outlasts the scheduled 21600 + 260).
+        net, sched = tsim_line(; first = 21600.0, last = 21600.0)
+        S1, S2, S3 = (0.0, 0.0), (5000.0, 0.0), (10000.0, 0.0)
+        trips = [fill((21500.0, S1, S3), 3); fill((21570.0, S1, S3), 4); fill((21855.0, S2, S3), 2)]
+        sim, eng, log, stats = tsim_run(net, sched, tsim_pop(net, trips))
+        at = Dict(e.data.pos => e for e in tsim_kind(log, :vehicle_at_stop))
+        leaves = Dict(e.data.pos => e for e in tsim_kind(log, :vehicle_leaves_stop))
+        @test (at[1].time, at[1].data.boarded, at[1].data.load) == (21540.0, 3, 3)
+        @test (leaves[1].time, leaves[1].data.boarded, leaves[1].data.load) == (21600.0, 7, 7)
+        @test (at[2].data.boarded, at[2].data.load) == (0, 7)
+        @test (leaves[2].time, leaves[2].data.boarded, leaves[2].data.load) == (21865.0, 2, 9)
+        @test sort(collect(keys(leaves))) == [1, 2]
+        @test load_profile(stats, 1) == [7.0, 9.0, 0.0]
+    end
+
     @testset "schedule holding" begin
         # Scheduled 400 s to S2 but 250 s to drive: the vehicle is 150 s early.
         offs = ([0, 400, 660], [0, 410, 660])
