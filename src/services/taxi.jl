@@ -303,7 +303,7 @@ function _dispatch_batch!(f::TaxiFleet, sim, t)
     return nothing
 end
 
-function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t; wake::Bool = true)
+function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t)
     v = f.vehicles[k]
     st = f.rides[r]
     st.status, st.vehicle, st.assigned, st.eta = :assigned, v, t, e
@@ -314,7 +314,7 @@ function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t; wake::Bool =
     emit!(sim, ControllerEvent(t, v, :ride_assigned, (request = Int(f.requests[r].id), eta = e)))
     if was === :rebalancing && vehicle_state(sim, v) === :driving
         reroute!(sim, v, f.requests[r].from)
-    elseif wake
+    else
         poke!(sim, v)
     end
     return nothing
@@ -325,7 +325,7 @@ function on_idle(f::TaxiFleet, sim, v, t)
     s = f.vstatus[k]
     if s === :idle && !isempty(f.open)
         r = popfirst!(f.open)
-        _assign!(f, sim, k, r, NaN, t; wake = false)
+        _assign!(f, sim, k, r, NaN, t)
         s = :to_pickup
     end
     s === :to_pickup && return DriveTo(f.requests[f.vjob[k]].from)

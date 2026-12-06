@@ -83,6 +83,8 @@ mutable struct DynVehicle
     state::Symbol
     tag::Symbol
     wake_pending::Bool
+    wake_seq::Int64
+    in_idle::Bool
 end
 
 mutable struct Ticker
@@ -287,8 +289,8 @@ function _tick!(sim::QSim)
     isempty(sim.tickers) || _run_tickers!(sim, t)
     agenda = sim.agenda
     while !isempty(agenda) && first(agenda)[1] <= t + 1e-9
-        _, _, p = pop!(agenda)
-        p > 0 ? _wake!(sim, p, t) : _dyn_wake!(sim, -p, t)
+        _, s, p = pop!(agenda)
+        p > 0 ? _wake!(sim, p, t) : _dyn_wake!(sim, -p, t, s)
     end
     nodes = sim.node_work
     empty!(nodes)

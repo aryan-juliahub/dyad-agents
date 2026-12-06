@@ -72,7 +72,7 @@ see dynamic vehicles too.
 
 | Function | Does |
 |---|---|
-| `poke!(sim, veh)` | wake an `:idle` or `:parked` vehicle; `on_idle` runs in the current step when called from `tick!`, from another vehicle's wake-up or between `step!` calls, else in the next step. Ignored in other states |
+| `poke!(sim, veh)` | wake an `:idle` or `:parked` vehicle; `on_idle` runs in the current step when called from `tick!`, from another vehicle's wake-up or between `step!` calls, else in the next step. Ignored in other states, and when a vehicle pokes itself from its own `on_idle` (the returned task is what happens next) |
 | `reroute!(sim, veh, link; route = nothing)` | send a driving vehicle elsewhere. It finishes its current link, then follows the new route |
 | `emit!(sim, event)` | report an event on `sim.bus` |
 | `sim_time(sim)` | current time |

@@ -135,9 +135,10 @@ function add_dynamic_vehicle!(sim::QSim, ctrl::VehicleController, vt::VehicleTyp
     k = Int32(length(sim.dyn) + 1)
     push!(sim.vehicles, SimVehicle(0, Int32[l], 1, 0.0, vt.pce, vt.max_speed_mps, mode, k, vt.priority))
     v = Int32(length(sim.vehicles))
-    push!(sim.dyn, DynVehicle(v, ctrl, mode, l, :idle, :none, true))
+    d = DynVehicle(v, ctrl, mode, l, :idle, :none, true, 0, false)
+    push!(sim.dyn, d)
     add_controller!(sim, ctrl)
-    _schedule!(sim, Float64(start_time), -k)
+    _schedule_dyn!(sim, d, Float64(start_time))
     return v
 end
 add_dynamic_vehicle!(sim::QSim, ctrl::VehicleController, type::Symbol; kw...) =
@@ -212,13 +213,23 @@ emit!(sim::QSim, e::Event) = emit!(sim.bus, e)
 Wake an `:idle` or `:parked` dynamic vehicle: [`on_idle`](@ref) runs in the
 current step if the step's wake-ups are still being processed (from
 [`tick!`](@ref), or between [`step!`](@ref) calls), otherwise in the next.
-No-op for vehicles that are driving, stopped, retired or already woken.
+No-op for vehicles that are driving, stopped, retired or already woken, and
+for a vehicle poked from its own [`on_idle`](@ref): the task that `on_idle`
+returns is what happens next.
 """
 function poke!(sim::QSim, veh::Integer)
     d = _dyn(sim, veh)
-    (d.state === :idle || d.state === :parked) && !d.wake_pending || return nothing
+    (d.state === :idle || d.state === :parked) && !d.wake_pending && !d.in_idle || return nothing
     d.wake_pending = true
-    _schedule!(sim, sim_time(sim), -sim.vehicles[veh].dyn)
+    _schedule_dyn!(sim, d, sim_time(sim))
+    return nothing
+end
+
+# A dynamic vehicle has at most one live agenda entry (start, poke or stop
+# end), named by `wake_seq`; entries with another sequence number are stale.
+function _schedule_dyn!(sim::QSim, d::DynVehicle, t::Float64)
+    _schedule!(sim, t, -sim.vehicles[d.vehicle].dyn)
+    d.wake_seq = sim.seq
     return nothing
 end
 
@@ -259,8 +270,10 @@ end
 
 const _MAX_INSTANT_TASKS = 10_000
 
-function _dyn_wake!(sim::QSim, k::Integer, t::Float64)
+function _dyn_wake!(sim::QSim, k::Integer, t::Float64, seq::Integer)
     d = sim.dyn[k]
+    seq == d.wake_seq || return nothing
+    d.wake_seq = 0
     if d.state === :stopped
         d.state = :idle
         emit!(sim.bus, VehicleDepartsStop(t, d.vehicle, d.link, d.tag))
@@ -289,7 +302,13 @@ function _dyn_next_task!(sim::QSim, d::DynVehicle, t::Float64)
     v = d.vehicle
     for _ in 1:_MAX_INSTANT_TASKS
         d.state === :idle || return nothing
-        task = on_idle(d.controller, sim, v, t)
+        d.in_idle = true
+        task = try
+            on_idle(d.controller, sim, v, t)
+        finally
+            d.in_idle = false
+        end
+        task === nothing || task isa Wait || (d.wake_pending = false)
         if task === nothing || task isa Wait
             return nothing
         elseif task isa Park
@@ -302,7 +321,7 @@ function _dyn_next_task!(sim::QSim, d::DynVehicle, t::Float64)
             d.state = :stopped
             d.tag = task.tag
             emit!(sim.bus, VehicleArrivesStop(t, v, d.link, task.tag))
-            _schedule!(sim, t + task.duration, -sim.vehicles[v].dyn)
+            _schedule_dyn!(sim, d, t + task.duration)
             return nothing
         elseif task isa DriveTo
             route = _plan_route(sim, d, d.link, task.link, task.route, t)
