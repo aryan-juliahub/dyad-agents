@@ -106,7 +106,9 @@ external id, so a population file goes with one network.
 Rules:
 
 - `null` or a missing key means undefined (`NaN` in memory). A
-  `max_speed_mps` of `null` means no cap.
+  `max_speed_mps` of `null` means no cap. A vehicle type's optional
+  `priority` (default `false`) marks emergency vehicles that bypass link
+  queues (see `docs/controllers.md`).
 - `selected` is the 1-based index of the plan to execute.
 - `vehicles` maps a network mode to a vehicle id. A person with no
   vehicle for a network mode gets a private default car in the simulator.

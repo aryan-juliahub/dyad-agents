@@ -2,6 +2,7 @@ export Event, event_type, event_time
 export ActivityEnd, ActivityStart, PersonDeparture, PersonArrival, PersonStuck
 export LinkEnter, LinkLeave, VehicleEntersTraffic, VehicleLeavesTraffic
 export PersonEntersVehicle, PersonLeavesVehicle
+export VehicleArrivesStop, VehicleDepartsStop, ControllerEvent
 export EventBus, subscribe!, unsubscribe!, emit!, handle!, reset!
 export EventLog, write_events_csv, LinkVolumeCounter, TripCounter
 export departed, arrived, stuck, en_route, mean_travel_time, link_volumes
@@ -106,6 +107,38 @@ struct PersonLeavesVehicle <: Event
     person::Int32
     vehicle::Int32
 end
+
+"A controlled vehicle starts a [`Stop`](@ref) at the end of `link`; `tag` names the stop's purpose."
+struct VehicleArrivesStop <: Event
+    time::Float64
+    vehicle::Int32
+    link::Int32
+    tag::Symbol
+end
+"A controlled vehicle ends a [`Stop`](@ref) at the end of `link`."
+struct VehicleDepartsStop <: Event
+    time::Float64
+    vehicle::Int32
+    link::Int32
+    tag::Symbol
+end
+"""
+    ControllerEvent(time, vehicle, kind::Symbol, data::NamedTuple)
+
+A domain event reported by a vehicle controller (`:pickup`, `:bin_emptied`,
+…), so domains need no event type of their own. `vehicle` is 0 when the
+event concerns no single vehicle. CSV output writes `kind` and `data` as
+extra fields.
+"""
+struct ControllerEvent{D<:NamedTuple} <: Event
+    time::Float64
+    vehicle::Int32
+    kind::Symbol
+    data::D
+end
+ControllerEvent(time::Real, vehicle::Integer, kind::Symbol, data::NamedTuple = NamedTuple()) =
+    ControllerEvent(Float64(time), Int32(vehicle), kind, data)
+event_type(::Type{<:ControllerEvent}) = "ControllerEvent"
 
 event_type(::Type{ActivityEnd}) = "actend"
 event_type(::Type{ActivityStart}) = "actstart"
@@ -212,7 +245,7 @@ function write_events_csv(io::IO, events::AbstractVector{<:Event}; network = not
             ""
         elseif f === :link && network !== nothing
             network.links[getfield(e, f)].name
-        elseif f === :person && population !== nothing
+        elseif f === :person && population !== nothing && getfield(e, f) > 0
             population.persons[getfield(e, f)].name
         elseif f === :vehicle && population !== nothing && getfield(e, f) <= length(population.vehicles)
             population.vehicles[getfield(e, f)].name

@@ -4,12 +4,15 @@ using Graphs
 using StableRNGs
 using Test
 
+# Core files run first in dependency order; any other test_*.jl runs after, sorted by name.
+const CORE_TESTS = ["test_network.jl", "test_population.jl", "test_events.jl", "test_qsim.jl"]
+
 @testset "DyadAgents" begin
-    include("test_network.jl")
-    include("test_population.jl")
-    include("test_events.jl")
-    include("test_qsim.jl")
-    include("test_routing.jl")
-    include("test_transit_schedule.jl")
-    include("test_synthpop.jl")
+    for f in CORE_TESTS
+        include(f)
+    end
+    for f in sort(filter(f -> startswith(f, "test_") && endswith(f, ".jl") && f ∉ CORE_TESTS,
+                         readdir(@__DIR__)))
+        include(f)
+    end
 end
