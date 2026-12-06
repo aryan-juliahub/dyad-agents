@@ -325,3 +325,19 @@ end
     @test_throws ArgumentError Bin("x", 1; fraction = :plutonium)
     @test_throws ArgumentError Bin("x", 1; capacity_kg = 10.0, fill = 11.0)
 end
+
+@testset "plant closed: trucks are refused and retry" begin
+    net, sys, sim, log, stats = ring_system()
+    sys.unload_open[] = false
+    run!(sim; until = 2000)
+    # The round ends at w4 (the unload link) at 1680; the plant refuses the 200 kg.
+    ref = wevents(log, :unload_refused)
+    @test length(ref) == 1 && ref[1].time == 1680 && ref[1].data.kg == 200
+    @test isempty(wevents(log, :truck_unload))
+    sys.unload_open[] = true
+    run!(sim; until = 6000)
+    # Retry after the 600 s wait at 2280, then 300 s unloading.
+    un = wevents(log, :truck_unload)
+    @test length(un) == 1 && un[1].time == 2280 + 300 && un[1].data.kg == 200
+    @test length(wevents(log, :unload_refused)) == 1 && sys.delivered == 200
+end
