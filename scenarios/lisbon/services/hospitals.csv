@@ -1,0 +1,32 @@
+osm_id,name,osm_emergency,emergency_department,ed_confidence,operator,lon,lat,parish,x,y,link,snap_m
+node/11197828680,Urgências Centrais,,general (Santa Maria ED entrance),high,,-9.161218,38.748503,alvalade,-89376.92,-101608.81,19764,7.6
+node/12320492253,Cuf Infante Santo,,,,,-9.167526,38.706319,estrela,-89978.21,-106285.66,14290,13.7
+node/4788769526,Hospital Júlio de Matos,,,,,-9.146098,38.757048,alvalade,-88051.96,-100674.85,28566,45.6
+node/6049097592,Clínica Walk'in® Telheiras,yes,,,Walk'in Clinics,-9.173083,38.767768,lumiar,-90384.1,-99458.46,21993,45.7
+relation/12683372,Hospital CUF Descobertas,yes,private,medium,CUF,-9.099,38.758053,parque_das_nacoes,-83956.8,-100607.54,24572,2.1
+relation/19968702,Hospital da Luz Torres de Lisboa,,,,Luz Saúde,-9.175291,38.756719,sao_domingos_de_benfica,-90589.97,-100682.88,5054,80.1
+relation/6551427,Hospital Santa Marta,,,,,-9.144728,38.724033,santo_antonio,-87973.37,-104341.3,2397,59.3
+way/101506697,Parque de Saúde de Lisboa,,,,,-9.146647,38.758504,alvalade,-88097.89,-100512.68,28563,213.3
+way/115235575,Hospital São Francisco Xavier,yes,general (ULS Lisboa Ocidental),high,,-9.217696,38.707404,belem,-94340.9,-106114.74,31038,21.0
+way/1287637765,Centro Clínico de Lisboa do SAMS,no,,,SAMS,-9.158078,38.734236,avenidas_novas,-89121.67,-103195.72,27968,16.4
+way/1288546916,Hospital de Jesus,,,,,-9.150917,38.712591,misericordia,-88525.71,-105605.56,17442,20.3
+way/138258185,Hospital Curry Cabral,,,,,-9.152103,38.741034,avenidas_novas,-88593.73,-102446.84,28994,9.7
+way/155331041,Fundação Dona Anna de Sommer Champalimaud e Doutor Carlos Montez Champalimaud,,,,,-9.222253,38.693363,belem,-94755.82,-107668.79,14993,37.6
+way/183414003,Instituto Português Oncologia de Lisboa Francisco Gentil,no,,,,-9.161904,38.739606,sao_domingos_de_benfica,-89447.66,-102595.84,8448,43.2
+way/242346630,Hospital Saint Louis,,,,,-9.145726,38.713624,misericordia,-88072.94,-105495.89,3026,15.9
+way/304644256,Maternidade Doutor Alfredo da Costa,,obstetric,high,,-9.147454,38.732628,avenidas_novas,-88199.87,-103384.52,27916,39.7
+way/337051098,Hospital do SAMS,,private (SAMS),medium,,-9.11467,38.768187,olivais,-85306.82,-99468.03,34994,44.2
+way/383387707,Hospital das Forças Armadas – Polo de Lisboa,yes,military/general,high,Estado-Maior-General das Forças Armadas (EMGFA),-9.175171,38.767213,lumiar,-90566.27,-99518.01,21969,3.7
+way/426369212,Hospital da Ordem Terceira,,,,,-9.141662,38.708657,santa_maria_maior,-87725.53,-106051.19,1949,26.5
+way/486192612,Instituto de Oftalmologia Doutor Gama Pinto,,,,,-9.144322,38.722177,santo_antonio,-87940.34,-104547.74,29716,9.6
+way/536213383,Hospital CUF Tejo,,private,medium,,-9.173154,38.703467,estrela,-90471.36,-106596.73,35337,28.3
+way/54664695,Hospital Pulido Valente,no,,,,-9.160506,38.765135,lumiar,-89294.29,-99763.11,29034,40.2
+way/548233318,Unidade de Saúde Familiar Descobertas,no,,,,-9.220567,38.695198,belem,-94606.72,-107466.82,10678,14.8
+way/661314822,Hospital da Luz Lisboa,,private,medium,,-9.192444,38.756159,carnide,-92081.72,-100727.93,36946,54.8
+way/71507621,Hospital dos Lusíadas,,private (Lusíadas Lisboa),medium,,-9.177859,38.749153,sao_domingos_de_benfica,-90822.78,-101520.27,24761,17.3
+way/71570486,Hospital Cruz Vermelha,yes,private,medium,Cruz Vermelha Portuguesa,-9.175099,38.746211,sao_domingos_de_benfica,-90586.56,-101849.61,37042,3.0
+way/71571984,Hospital Santa Maria,yes,"general (ULS Santa Maria, central ED)",high,,-9.160962,38.74787,alvalade,-89355.45,-101679.34,19772,47.4
+way/940457865,Hospital de Egas Moniz,,,,,-9.188033,38.699528,alcantara,-91770.72,-107019.21,29669,4.3
+way/97821504,Hospital de Santo António dos Capuchos,,,,,-9.142434,38.722196,santo_antonio,-87776.12,-104547.44,37331,0.3
+way/97822055,Hospital de São José,yes,general polyvalent (ULS São José),high,,-9.138002,38.718178,arroios,-87395.58,-104997.73,14129,18.7
+way/98115214,Hospital Dona Estefânia,,paediatric,high,Centro Hospitalar Lisboa Central,-9.139068,38.728746,arroios,-87475.4,-103823.52,33162,18.2

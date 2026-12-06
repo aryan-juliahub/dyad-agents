@@ -1,0 +1,7 @@
+gateway_id,entry_link,exit_link,x,y,lon,lat,entry_desc,exit_desc,entry_capacity_vph,exit_capacity_vph
+gw_ponte_25_abril,1115,14528,-90793.19,-107128.52,-9.176784,38.698644,motorway Ponte 25 de Abril A 2,motorway Ponte 25 de Abril A 2,6000,6000
+gw_ponte_vasco_da_gama,26755,2242,-84077.69,-96941.68,-9.100837,38.791059,trunk Viaduto da Matinha IC2,trunk Viaduto da Matinha IC2,5400,5400
+gw_a1_norte,8126,2483,-85923.38,-97790.94,-9.121972,38.783232,motorway Avenida Cidade do Porto/2ª Circular,motorway Autoestrada do Norte A 1,6000,6000
+gw_a5_cascais,1993,1535,-94507.38,-105043.48,-9.219756,38.717035,motorway Autoestrada da Costa do Estoril A 5,motorway Autoestrada da Costa do Estoril A 5,6000,6000
+gw_ic19_sintra,955,1998,-93225.74,-102468.38,-9.205368,38.740363,trunk Avenida Eusébio da Silva Ferreira/2ª Circular IC 19;A 37,trunk IC 19;A 37,7200,9000
+gw_a8_oeste,12109,11458,-87954.09,-96792.58,-9.145466,38.792024,trunk Eixo Norte-Sul IP 7,trunk Eixo Norte-Sul IP 7,5400,5400

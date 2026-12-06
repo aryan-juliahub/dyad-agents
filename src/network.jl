@@ -218,10 +218,17 @@ end
     read_network_csv(nodes_path, links_path; name = "", crs = "") -> Network
 
 Read the CSV network format (`nodes.csv`, `links.csv`) described in
-`docs/formats.md`.
+`docs/formats.md`. Gzipped files are read transparently; in a folder,
+`nodes.csv.gz` / `links.csv.gz` are used when the plain files are absent.
+Columns not in the format are ignored.
 """
 read_network_csv(dir::AbstractString; name::AbstractString = basename(rstrip(dir, '/')), crs::AbstractString = "") =
-    read_network_csv(joinpath(dir, "nodes.csv"), joinpath(dir, "links.csv"); name, crs)
+    read_network_csv(_csv_or_gz(dir, "nodes.csv"), _csv_or_gz(dir, "links.csv"); name, crs)
+
+function _csv_or_gz(dir, file)
+    p = joinpath(dir, file)
+    return !isfile(p) && isfile(p * ".gz") ? p * ".gz" : p
+end
 
 function read_network_csv(nodes_path::AbstractString, links_path::AbstractString;
                           name::AbstractString = "", crs::AbstractString = "")

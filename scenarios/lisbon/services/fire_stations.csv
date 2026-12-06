@@ -1,0 +1,21 @@
+osm_id,name,kind,operator,lon,lat,parish,x,y,link,snap_m
+node/5067398792,Companhia de Intervenção Especial - Quartel de Marvila,sapadores (professional),,-9.106112,38.75258,marvila,-84581.46,-101208.58,18058,65.3
+node/5067398793,Associação Humanitária de Bombeiros Voluntários de Cabo Ruivo,voluntarios,,-9.109419,38.758575,olivais,-84861.84,-100539.98,23578,13.9
+node/5067398795,Regimento de Sapadores de Bombeiros - 3ª Companhia - Quartel de Alvalade,sapadores (professional),,-9.14053,38.756575,alvalade,-87568.54,-100732.7,21802,42.7
+node/5067398796,Bombeiros Voluntários do Beato e Penha de frança,voluntarios,,-9.106011,38.732681,beato,-84596.16,-103417.74,6364,10.1
+node/5067398805,Quartel da 3ª Companhia - Estação Benfica,sapadores (professional),,-9.196386,38.750164,benfica,-92432.12,-101389.49,5355,14.3
+node/5067398806,Regimento de Sapadores de Bombeiro - 2ª Companhia - Quartel Santo Amaro,sapadores (professional),,-9.184936,38.703234,alcantara,-91496.57,-106610.89,7854,20.2
+node/8889163728,Bombeiros Voluntários de Lisboa,voluntarios,,-9.143629,38.709935,misericordia,-87895.06,-105907.43,3007,9.1
+node/9729832033,Associação Humanitária de Bombeiros Voluntários Lisbonenses,voluntarios,,-9.147878,38.725122,santo_antonio,-88245.97,-104217.38,2356,13.7
+way/1053482463,Bombeiros Voluntários da Ajuda,voluntarios,,-9.195224,38.711004,ajuda,-92381.53,-105737.99,34865,23.0
+way/1229106642,Regimento de Sapadores Bombeiros - 4ª Companhia - Quartel da Graça,sapadores (professional),,-9.129195,38.71674,sao_vicente,-86631.35,-105165.74,985,8.9
+way/153629287,Regimento dos Sapadores Bombeiros - Encarnação,sapadores (professional),,-9.123315,38.770012,olivais,-86055.98,-99257.33,17730,31.2
+way/1577090079,Bombeiros Voluntários Lisbonenses,voluntarios,,-9.154037,38.74259,avenidas_novas,-88759.96,-102272.23,38013,18.6
+way/171059934,Regimento de Sapadores Bombeiros - 2ª Companhia,sapadores (professional),,-9.197366,38.726459,benfica,-92547.91,-104020.1,11197,28.3
+way/217174089,Quartel de Bombeiros - Aeroporto de Lisboa,airport,ANA Aeroportos,-9.132747,38.780863,olivais,-86862.54,-98043.79,28313,298.2
+way/241528720,Regimento de Sapadores de Bombeiros - Companhia de Intervenção Especial,sapadores (professional),,-9.105666,38.752205,marvila,-84543.13,-101250.62,18050,31.4
+way/519742081,Bombeiros Voluntários de Campo de Ourique,voluntarios,,-9.16557,38.722011,campo_de_ourique,-89788.42,-104545.55,3513,66.5
+way/543940756,Regimento de Sapadores de Bombeiros - Quartel da 1ª Companhia,sapadores (professional),,-9.153968,38.709659,estrela,-88794.71,-105928.1,32963,0.1
+way/678788956,Regimento de Sapadores Bombeiros - 1ª Companhia - Quartel do Martim Moniz,sapadores (professional),,-9.137396,38.715257,santa_maria_maior,-87346.43,-105322.58,1939,21.5
+way/822819045,,other/unknown,,-9.143742,38.779206,santa_clara,-87819.99,-98217.25,37477,11.8
+way/99628904,Regimento de Sapadores Bombeiros - 4ª Companhia - Quartel Defensores de Chaves,sapadores (professional),,-9.142691,38.733222,arroios,-87784.98,-103323.15,37058,13.7
