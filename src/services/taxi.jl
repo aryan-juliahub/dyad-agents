@@ -33,7 +33,7 @@ zone ∝ (population + jobs) × exp(-beta × distance between zone centroids);
 links come from each zone's `leisure_links` pool by weight. Pairs closer
 than `min_distance_m` (straight line) are redrawn.
 """
-function synthetic_ride_requests(zones::AbstractVector, n::Integer; rng::AbstractRNG, network::Network,
+function synthetic_ride_requests(zones::AbstractVector{Zone}, n::Integer; rng::AbstractRNG, network::Network,
                                  profile = TAXI_HOURLY_PROFILE, t0::Real = 0.0, t1::Real = 86400.0,
                                  beta::Real = 1 / 3000, min_distance_m::Real = 500.0)
     net = network
@@ -256,7 +256,7 @@ function _nearest_free(f::TaxiFleet, sim, r::Int, t)
     best, bk = Inf, 0
     for k in eachindex(f.vehicles)
         _free(f, k) || continue
-        e = eta(f.tree, vehicle_link(sim, f.vehicles[k]))
+        e = eta(f.tree, sim, f.vehicles[k])
         e < best && ((best, bk) = (e, k))
     end
     return bk, best
@@ -285,7 +285,7 @@ function _dispatch_batch!(f::TaxiFleet, sim, t)
     for (i, r) in enumerate(rs)
         eta_to!(f.tree, f.requests[r].from, t; travel_times = f.travel_times)
         for (j, k) in enumerate(ks)
-            E[i, j] = eta(f.tree, vehicle_link(sim, f.vehicles[k]))
+            E[i, j] = eta(f.tree, sim, f.vehicles[k])
         end
     end
     taken_r, taken_k = falses(length(rs)), falses(length(ks))
@@ -303,7 +303,7 @@ function _dispatch_batch!(f::TaxiFleet, sim, t)
     return nothing
 end
 
-function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t; wake::Bool = true)
+function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t)
     v = f.vehicles[k]
     st = f.rides[r]
     st.status, st.vehicle, st.assigned, st.eta = :assigned, v, t, e
@@ -314,7 +314,7 @@ function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t; wake::Bool =
     emit!(sim, ControllerEvent(t, v, :ride_assigned, (request = Int(f.requests[r].id), eta = e)))
     if was === :rebalancing && vehicle_state(sim, v) === :driving
         reroute!(sim, v, f.requests[r].from)
-    elseif wake
+    else
         poke!(sim, v)
     end
     return nothing
@@ -325,7 +325,7 @@ function on_idle(f::TaxiFleet, sim, v, t)
     s = f.vstatus[k]
     if s === :idle && !isempty(f.open)
         r = popfirst!(f.open)
-        _assign!(f, sim, k, r, NaN, t; wake = false)
+        _assign!(f, sim, k, r, NaN, t)
         s = :to_pickup
     end
     s === :to_pickup && return DriveTo(f.requests[f.vjob[k]].from)

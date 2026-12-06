@@ -1,4 +1,4 @@
-export poisson_count, ETATree, eta_to!, eta_from!, eta, travel_time_matrix
+export poisson_count, travel_time_matrix
 export FreightDemand, FreightDepot, FreightTour, FreightDemandConfig, FreightFleet, FREIGHT_VAN
 export generate_freight_demand, solve_vrptw, vrptw_route_time, assign_depots, plan_freight_tours
 export add_freight_vans!, freight_kpis

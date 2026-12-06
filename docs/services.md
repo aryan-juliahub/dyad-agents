@@ -41,12 +41,15 @@ freight_kpis(vans); taxi_kpis(taxis; until = 86400); emergency_kpis(ems; until =
 Dispatchers rank many vehicles against one request. An `ETATree(net;
 mode)` does that with one search: `eta_to!(tree, link, t; travel_times)`
 searches backwards from `link`, and then `eta(tree, l)` is the time from
-the end of link `l` to the end of `link`. `eta_from!` searches forwards.
+the end of link `l` to the end of `link`; `eta(tree, sim, veh)` adds the
+time dynamic vehicle `veh` still needs to reach the end of its current
+link (`time_left_on_link`). `eta_from!` searches forwards.
 Both follow the routing convention: from the end of the start link to the
 end of the target link, so the target link's time counts. Link times are
 frozen at the query time `t` (time-sliced), from a `TravelTimes`, or free
 flow when `travel_times = nothing`. `travel_time_matrix(net, links, t)`
-runs one forward search per row; the VRP planner uses it.
+runs one forward search per row; the VRP planner uses it. `ETATree`
+lives in `routing.jl`, next to `Router`.
 
 The vehicles themselves drive with the simulation's router and
 `QSim(...; travel_times)`, so a dispatcher ETA and the real drive differ
@@ -91,7 +94,8 @@ the window if early (`Stop` tag `:wait`), serves (`Stop` tag `:deliver`),
 and after the last stop drives back and retires. Stops are off the lane.
 With `double_parking = true`, the link a van serves from has its outflow
 capacity multiplied by `double_parking_factor` (default 0.5) for as long
-as any van stands there, restored to the network's capacity afterwards.
+as any van stands there, as the capacity factor `:double_parking` (see
+`push_capacity_factor!`), which stacks with other factors on the link.
 `FREIGHT_VAN` is `VehicleType(:freight; pce = 1.5)`; the payload lives on
 the depot. Events: `:delivery` `(demand, late_s)`, `:depot_return` `(tour,)`.
 
@@ -184,31 +188,29 @@ the share of unit time away from the station on a call.
 
 ## Simplifications
 
-- ETAs freeze link times at the query time. The ETA of a car already
-  driving (rebalancing, or a unit returning) is counted from the end of
-  the link it is on.
+- ETAs freeze link times at the query time. A car already driving
+  (rebalancing, or a unit returning) adds the rest of its free-flow time
+  on its current link, but not the queue ahead of it.
 - Dispatch runs at the start of a step, before stops end, so a unit that
   clears at `t` is dispatchable at the next tick (taxis take a queued
   request at once when they become free).
-- Double parking changes outflow capacity only, not storage, and is
-  restored to the network's capacity, which would override another change
-  made to the same link with `set_link_capacity!` meanwhile.
+- Double parking changes outflow capacity only, not storage.
 - No ride pooling, no driver shifts or breaks (cars serve from their start
   time to the end), no van reloading during the day, one shipment per
   stop.
 
 ## Controller API notes
 
-Gaps found while building on `docs/controllers.md`, and the workaround
-used here:
+Gaps found while building on `docs/controllers.md`, all since closed in
+the core:
 
-| Missing | Workaround here | Change that would remove it |
-|---|---|---|
-| `poke!` from inside `on_idle` leaves the vehicle's wake flag set once the returned task starts, so later pokes are ignored | never poke the vehicle whose `on_idle` is running | clear `wake_pending` when a task is started, or ignore self-pokes |
-| one-to-all search | `ETATree` in `services/common.jl` | move it into `routing.jl` next to `Router` |
-| current capacity of a link | restore `net.links[l].capacity_vph` | `link_capacity(sim, l)` getter, or stacked capacity factors |
-| time left on the current link | ETA from the link's end | `vehicle_exit_time(sim, v)` |
-| ticks after wake-ups | taxis self-assign in `on_idle` | optional `tick_phase = :after_wakeups` |
+| Was missing | Now |
+|---|---|
+| `poke!` from inside `on_idle` left the wake flag set, so later pokes were ignored | a self-poke from `on_idle` is a no-op; the taxi fleet assigns from `on_idle` directly |
+| one-to-all search | `ETATree` lives in `routing.jl` next to `Router` |
+| current capacity of a link | `link_capacity(sim, l)`; double parking is the keyed factor `:double_parking` (`push_capacity_factor!`), which stacks with others such as `:outage` |
+| time left on the current link | `time_left_on_link(sim, v)`; dispatchers rank with `eta(tree, sim, v)` |
+| ticks after wake-ups | `tick_phase(ctrl) = :after_wakeups` (opt-in; the fleets keep the default `:start`) |
 
 ## Lisbon
 

@@ -18,6 +18,7 @@ using StableRNGs: StableRNG
 using DataStructures: BinaryMinHeap, Deque
 using Graphs: Graphs, SimpleDiGraph, add_edge!, add_vertex!, nv, ne
 import CSV
+import CodecZlib
 import JSON
 import ZipFile
 
@@ -28,6 +29,7 @@ include("events.jl")
 include("routing.jl")
 include("qsim.jl")
 include("controllers.jl")
+include("synthpop.jl")
 include("transit.jl")
 include("transit_sim.jl")
 include("waste.jl")
@@ -36,7 +38,6 @@ include("scoring.jl")
 include("replanning.jl")
 include("output.jl")
 include("toy.jl")
-include("synthpop.jl")
 include("coupling.jl")
 
 end

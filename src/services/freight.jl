@@ -104,7 +104,7 @@ Poisson with mean `b2c_per_resident × population × sample`. Receivers are
 drawn from the zone's link pools by weight (see
 [`FreightDemandConfig`](@ref)).
 """
-function generate_freight_demand(zones::AbstractVector; config::FreightDemandConfig = FreightDemandConfig(),
+function generate_freight_demand(zones::AbstractVector{Zone}; config::FreightDemandConfig = FreightDemandConfig(),
                                  rng::AbstractRNG)
     c = config
     out = FreightDemand[]
@@ -345,7 +345,8 @@ van retires. Add the vans with [`add_freight_vans!`](@ref).
 
 Stops are off the lane. With `double_parking = true` the link a van serves
 from has its outflow capacity multiplied by `double_parking_factor` while
-any van stands there, as when vans double-park on a street.
+any van stands there, as when vans double-park on a street (the capacity
+factor `:double_parking`, which stacks with other keyed factors).
 
 Events: `ControllerEvent` `:delivery` with `(demand, late_s)` and
 `:depot_return` with `(tour,)`.
@@ -463,7 +464,7 @@ end
 function _block!(f::FreightFleet, sim, l::Int32)
     n = get(f.blocked, l, 0) + 1
     f.blocked[l] = n
-    n == 1 && set_link_capacity!(sim, l, f.net.links[l].capacity_vph * f.double_parking_factor)
+    n == 1 && push_capacity_factor!(sim, l, :double_parking, f.double_parking_factor)
     return nothing
 end
 
@@ -471,7 +472,7 @@ function _unblock!(f::FreightFleet, sim, l::Int32)
     n = f.blocked[l] - 1
     if n == 0
         delete!(f.blocked, l)
-        set_link_capacity!(sim, l, f.net.links[l].capacity_vph)
+        pop_capacity_factor!(sim, l, :double_parking)
     else
         f.blocked[l] = n
     end

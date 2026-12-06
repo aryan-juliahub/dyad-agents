@@ -17,17 +17,24 @@ SymbolicIndexingInterface are weak dependencies used by
 |---|---|---|
 | `xml.jl` | `foreach_xml` streaming tokenizer, `parse_matsim_time` | done |
 | `network.jl` | `Network`, `Node`, `Link`, `MODES`, `add_node!`, `add_link!`, `outlinks`, `inlinks`, `link_between`, `storage_capacity`, CSV I/O, `read_matsim_network` | done |
-| `population.jl` | `Activity`, `Leg`, `Plan`, `Person`, `Vehicle`, `VehicleType`, `Population`, `validate_plan`, `sample_population`, JSON I/O, `read_matsim_plans` | done |
+| `population.jl` | `Activity`, `Leg`, `Plan`, `Person`, `Vehicle`, `VehicleType`, `Population`, `validate_plan`, `sample_population`, JSON I/O (plain or `.gz`), `read_matsim_plans` | done |
 | `events.jl` | `Event` and core events, `EventBus`, `subscribe!`, `emit!`, `handle!`, `reset!`, `EventLog`, `write_events_csv`, `LinkVolumeCounter`, `TripCounter` | done |
-| `qsim.jl` | `SimConfig`, `QSim`, `run!`, `step!`, link queues, teleporting | basic, M0 |
-| `routing.jl` | `TravelTimes`, `shortest_path`, `route!` | stub (M1) |
-| `transit.jl` | `TransitSchedule`, `read_gtfs`, transit agents | stub (M2) |
-| `waste.jl` | `Bin`, `Truck`, `dispatch!` | stub (M2) |
-| `services.jl` | `FreightTour`, `TaxiFleet`, `EmergencyService` | stub (M2) |
-| `replanning.jl` | `score`, `iterate!` | stub (M2) |
+| `routing.jl` | `TravelTimes`, `TravelTimeCollector`, `Router`, `shortest_path`, `route!`, `route_plan!`; one-to-all `ETATree`, `eta_to!`, `eta_from!`, `eta` | done |
+| `qsim.jl` | `SimConfig`, `QSim`, `run!`, `step!`, link queues, teleporting, departure handlers, link capacity (`link_capacity`, `set_link_capacity!`, `push_capacity_factor!`, `pop_capacity_factor!`) | done |
+| `controllers.jl` | dynamic vehicles: `VehicleController`, tasks (`DriveTo`, `Stop`, `Wait`, `Park`, `Retire`), callbacks, `tick_phase`, `poke!`, `reroute!`, vehicle queries incl. `time_left_on_link`; see `docs/controllers.md` | done |
+| `synthpop.jl` | `Zone`, `Gateway`, `SynthPopConfig`, `generate_population`, gravity calibration, `population_summary` | done |
+| `transit.jl` | `TransitSchedule`, stops, lines, routes, departures, `read_gtfs` | done |
+| `transit_sim.jl` | `TransitEngine` (vehicles running the schedule, boarding and alighting), `TransitRouter`/`pt_route`, `TransitStats` | done |
+| `waste.jl` | `Bin`, `Truck`, `dispatch!` | planned (M2) |
+| `services.jl`, `services/` | freight (`FreightFleet`, VRPTW), taxi and ride-hailing (`TaxiFleet`), emergency (`EmergencyService`), shared helpers in `services/common.jl`; see `docs/services.md` | done |
+| `scoring.jl` | MATSim Charypar–Nagel scoring: `ScoringParams`, `ScoringFunction`, `score!`, `person_score` | done |
+| `replanning.jl` | plan strategies (`BestScore`, `ChangeExpBeta`, `ReRoute`, `TimeAllocationMutator`, `SubtourModeChoice`, …), `replan!`, `iterate!`; see `docs/replanning.md` | done |
 | `output.jl` | `kpis`, `PositionSampler` | stub (M1/M4) |
-| `coupling.jl` | `couple!` generic function (methods in the extension) | stub (M3) |
 | `toy.jl` | `bottleneck_network`, `chain_network`, `pigou_network`, `grid_network`, `add_trips!` | done |
+| `coupling.jl` | `couple!` generic function; methods in `ext/DyadAgentsMTKExt.jl` | planned (M3) |
+
+Files are included in the order of this table, so a file can use the
+types of every file above it.
 
 Each file carries its own `export` lines, so parallel work rarely touches
 `src/DyadAgents.jl`. When you implement a stub, replace the `function X end`

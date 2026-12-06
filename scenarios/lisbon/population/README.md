@@ -25,7 +25,8 @@ julia --project=. scenarios/lisbon/population/build_population.jl
   `data/lisbon.json` and `results/parish_summary.csv`.
 - `SAMPLE`: the sample fraction written to disk (default `0.1`).
 
-The script uses `gzip` from the shell. Seed 20171; the output is
+The script writes the `.gz` itself (`write_population_json`), and
+`read_population_json` reads it directly. Seed 20171; the output is
 deterministic for a given network and dyad-city data.
 
 ## Method
@@ -40,7 +41,10 @@ section covers only the Lisbon inputs.
     gives 240,103.
 - **Links** belong to a parish by their upstream node's `parish`. These
   links are left out: motorway, trunk, virtual, boundary-crossing and
-  gateway links. The candidate pools are weighted by link length:
+  gateway links, and every link that does not allow both car and walk
+  (subway tracks, footways), so every activity can be reached by car and
+  on foot (`SynthPopConfig(activity_modes = [:car, :walk])`). In-commuters
+  still start and end on their gateway links. The candidate pools are weighted by link length:
   - home: residential, living_street and unclassified roads;
   - work: primary, secondary, tertiary (including their `_link` roads),
     unclassified and service roads. Parish jobs set the attraction of

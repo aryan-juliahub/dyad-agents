@@ -38,6 +38,9 @@ const WORK_CLASSES = Set(["primary", "primary_link", "secondary", "secondary_lin
                           "unclassified", "service"])
 const SHOP_CLASSES = Set(["primary", "secondary", "tertiary"])
 const EXCLUDED = Set(["motorway", "motorway_link", "trunk", "trunk_link", "virtual"])
+# Every activity must be reachable by car and on foot: no rail-only or
+# footway-only links.
+const ACTIVITY_MODES = [:car, :walk]
 
 _find(dir, name) = isfile(joinpath(dir, name)) ? joinpath(dir, name) : joinpath(dir, name * ".gz")
 
@@ -64,6 +67,7 @@ function build_zones(net, meta, city, gwlinks)
     for l in net.links
         m = meta[l.name]
         (isempty(m.parish) || m.highway in EXCLUDED || !isempty(m.boundary) || l.id in gwlinks) && continue
+        all(md -> hasmode(l, md), ACTIVITY_MODES) || continue
         pl = pools[m.parish]
         push!(pl.leisure, l.id => l.length_m)
         m.highway in HOME_CLASSES && push!(pl.home, l.id => l.length_m)
@@ -126,7 +130,8 @@ function main()
                            :pt => [0.10, 0.27, 0.35, 0.38, 0.38]),
         car_availability = 0.6,
         incommuter_modes = INCOMMUTER_MODES,
-        mean_commute_target = COMMUTE_TARGET_M)
+        mean_commute_target = COMMUTE_TARGET_M,
+        activity_modes = ACTIVITY_MODES)
     # The zone-level distance model misses within-zone spread; correct the
     # target once by the ratio of realised to target link-level distance.
     calibrate_gravity!(cfg, zones, net)
@@ -143,10 +148,8 @@ function main()
     sample_cfg.sample_fraction = SAMPLE
     sample = generate_population(zones, gateways, net, sample_cfg; rng = StableRNG(SEED))
     tag = SAMPLE == 0.1 ? "10pct" : SAMPLE == 0.01 ? "1pct" : string(round(Int, 100SAMPLE), "pct")
-    json = joinpath(HERE, "lisbon_$tag.json")
-    write_population_json(json, sample, net)
-    run(`gzip -9 -n -f $json`)
-    gz = json * ".gz"
+    gz = joinpath(HERE, "lisbon_$tag.json.gz")
+    write_population_json(gz, sample, net)
     mb = filesize(gz) / 2^20
     println("wrote $gz: $(num_persons(sample)) persons, $(@sprintf("%.1f", mb)) MiB")
 
