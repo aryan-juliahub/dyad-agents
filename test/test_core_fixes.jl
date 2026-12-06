@@ -132,7 +132,30 @@ cf_leave_times(log, link) = [e.time for e in log.events if e isa LinkLeave && e.
     end
 end
 
-@testset "core: one-to-all search lives with the router" begin
+# Drives to the links queued in `to`, one per wake-up.
+mutable struct CfDriver <: VehicleController
+    to::Vector{Any}
+end
+DyadAgents.on_idle(c::CfDriver, sim, veh, t) = isempty(c.to) ? Wait() : DriveTo(popfirst!(c.to))
+
+@testset "core: one-to-all search and time left on a link" begin
     @test endswith(string(first(functionloc(eta_to!, (ETATree, Int, Float64)))), "routing.jl")
     @test endswith(string(first(functionloc(eta, (ETATree, Int)))), "routing.jl")
+    net = cf_ring()
+    r1, r2, r3, r4 = (link_id(net, n) for n in ("r1", "r2", "r3", "r4"))
+    sim = QSim(net, Population())
+    v = add_dynamic_vehicle!(sim, CfDriver(Any["r4"]), DEFAULT_CAR; start_link = "r1", start_time = 0.0)
+    @test time_left_on_link(sim, v) == 0.0                # idle before its start
+    # Enters r2 at 0 (50 s), r3 at 50 (100 s), r4 at 150 (50 s).
+    step!(sim, 80)
+    @test vehicle_link(sim, v) == r3
+    @test time_left_on_link(sim, v) == 70.0               # entered r3 at 50, 100 s to cross
+    tree = ETATree(net)
+    eta_to!(tree, r1, sim_time(sim))
+    @test eta(tree, r3) == 150.0                          # r4 + r1
+    @test eta(tree, sim, v) == 220.0
+    run!(sim; until = 300)
+    @test vehicle_state(sim, v) == :idle
+    @test time_left_on_link(sim, v) == 0.0
+    @test eta(tree, sim, v) == eta(tree, r4) == 100.0
 end

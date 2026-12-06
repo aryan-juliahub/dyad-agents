@@ -232,7 +232,7 @@ function tick!(s::EmergencyService, sim, t)
         best, bk = Inf, 0
         for k in eachindex(s.units)
             (s.ukind[k] === kind && _available(s, k)) || continue
-            e = eta(s.tree, vehicle_link(sim, s.units[k]))
+            e = eta(s.tree, sim, s.units[k])
             e < best && ((best, bk) = (e, k))
         end
         if bk == 0

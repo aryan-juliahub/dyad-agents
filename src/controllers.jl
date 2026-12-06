@@ -1,6 +1,7 @@
 export VehicleController, VehicleTask, DriveTo, Stop, Wait, Park, Retire
 export on_idle, on_arrival, on_stop_end, tick!, wants_tick, tick_interval, every
 export add_dynamic_vehicle!, add_controller!, poke!, reroute!
+export time_left_on_link
 export vehicle_link, vehicle_state, vehicle_route, vehicle_controller, dynamic_vehicles, router, travel_times
 
 # --- tasks ------------------------------------------------------------------
@@ -187,6 +188,29 @@ function vehicle_link(sim::QSim, veh::Integer)
     sv = sim.vehicles[veh]
     return sv.route[sv.pos]
 end
+
+"""
+    time_left_on_link(sim, veh) -> Float64
+
+Seconds until driving dynamic vehicle `veh` reaches the end of its
+[`vehicle_link`](@ref) at free flow: the rest of its free-flow crossing
+time, `0` once that has passed (queued, or waiting to depart) and for a
+vehicle that is not driving. Queueing delay ahead is not included.
+"""
+function time_left_on_link(sim::QSim, veh::Integer)
+    d = _dyn(sim, veh)
+    d.state === :driving || return 0.0
+    return max(0.0, sim.vehicles[veh].exit_time - sim_time(sim))
+end
+
+"""
+    eta(tree, sim, veh) -> Float64
+
+After [`eta_to!`](@ref): time for dynamic vehicle `veh` to reach the end of
+the target, from where it is now: [`time_left_on_link`](@ref) plus
+[`eta`](@ref)`(tree, vehicle_link(sim, veh))`.
+"""
+eta(e::ETATree, sim::QSim, veh::Integer) = time_left_on_link(sim, veh) + eta(e, vehicle_link(sim, veh))
 
 "Remaining route of a driving dynamic vehicle, from its current link (empty when not driving)."
 function vehicle_route(sim::QSim, veh::Integer)

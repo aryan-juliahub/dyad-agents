@@ -256,7 +256,7 @@ function _nearest_free(f::TaxiFleet, sim, r::Int, t)
     best, bk = Inf, 0
     for k in eachindex(f.vehicles)
         _free(f, k) || continue
-        e = eta(f.tree, vehicle_link(sim, f.vehicles[k]))
+        e = eta(f.tree, sim, f.vehicles[k])
         e < best && ((best, bk) = (e, k))
     end
     return bk, best
@@ -285,7 +285,7 @@ function _dispatch_batch!(f::TaxiFleet, sim, t)
     for (i, r) in enumerate(rs)
         eta_to!(f.tree, f.requests[r].from, t; travel_times = f.travel_times)
         for (j, k) in enumerate(ks)
-            E[i, j] = eta(f.tree, vehicle_link(sim, f.vehicles[k]))
+            E[i, j] = eta(f.tree, sim, f.vehicles[k])
         end
     end
     taken_r, taken_k = falses(length(rs)), falses(length(ks))

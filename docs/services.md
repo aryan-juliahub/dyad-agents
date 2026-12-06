@@ -41,12 +41,15 @@ freight_kpis(vans); taxi_kpis(taxis; until = 86400); emergency_kpis(ems; until =
 Dispatchers rank many vehicles against one request. An `ETATree(net;
 mode)` does that with one search: `eta_to!(tree, link, t; travel_times)`
 searches backwards from `link`, and then `eta(tree, l)` is the time from
-the end of link `l` to the end of `link`. `eta_from!` searches forwards.
+the end of link `l` to the end of `link`; `eta(tree, sim, veh)` adds the
+time dynamic vehicle `veh` still needs to reach the end of its current
+link (`time_left_on_link`). `eta_from!` searches forwards.
 Both follow the routing convention: from the end of the start link to the
 end of the target link, so the target link's time counts. Link times are
 frozen at the query time `t` (time-sliced), from a `TravelTimes`, or free
 flow when `travel_times = nothing`. `travel_time_matrix(net, links, t)`
-runs one forward search per row; the VRP planner uses it.
+runs one forward search per row; the VRP planner uses it. `ETATree`
+lives in `routing.jl`, next to `Router`.
 
 The vehicles themselves drive with the simulation's router and
 `QSim(...; travel_times)`, so a dispatcher ETA and the real drive differ
@@ -185,9 +188,9 @@ the share of unit time away from the station on a call.
 
 ## Simplifications
 
-- ETAs freeze link times at the query time. The ETA of a car already
-  driving (rebalancing, or a unit returning) is counted from the end of
-  the link it is on.
+- ETAs freeze link times at the query time. A car already driving
+  (rebalancing, or a unit returning) adds the rest of its free-flow time
+  on its current link, but not the queue ahead of it.
 - Dispatch runs at the start of a step, before stops end, so a unit that
   clears at `t` is dispatchable at the next tick (taxis take a queued
   request at once when they become free).
