@@ -7,4 +7,5 @@ using Test
 @testset "DyadAgents" begin
     include("test_network.jl")
     include("test_population.jl")
+    include("test_events.jl")
 end
