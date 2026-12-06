@@ -143,7 +143,7 @@ struct _Pool
     links::Vector{Int32}
     cum::Vector{Float64}
 end
-_Pool(links, weights) = _Pool(links, cumsum(weights))
+_pool(links, weights) = _Pool(links, cumsum(weights))
 _draw(rng::AbstractRNG, p::_Pool) = p.links[min(searchsortedfirst(p.cum, rand(rng) * p.cum[end]), length(p.links))]
 
 function _draw_index(rng::AbstractRNG, w::AbstractVector{<:Real})
@@ -400,8 +400,8 @@ function generate_population(zones::AbstractVector{Zone}, gateways::AbstractVect
     length(cfg.secondary_types) == length(cfg.secondary_weights) ||
         throw(ArgumentError("secondary_types and secondary_weights differ in length"))
     nz = length(zones)
-    pools = [(home = _Pool(z.home_links, z.home_weights), work = _Pool(z.work_links, z.work_weights),
-              shop = _Pool(z.shop_links, z.shop_weights), leisure = _Pool(z.leisure_links, z.leisure_weights))
+    pools = [(home = _pool(z.home_links, z.home_weights), work = _pool(z.work_links, z.work_weights),
+              shop = _pool(z.shop_links, z.shop_weights), leisure = _pool(z.leisure_links, z.leisure_weights))
              for z in zones]
     D = zone_distances(zones, net)
     jobs = [z.jobs for z in zones]
