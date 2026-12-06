@@ -92,3 +92,26 @@ function grid_network(nx::Integer, ny::Integer; spacing_m::Real = 200, freespeed
     end
     return net
 end
+
+export add_trips!
+
+"""
+    add_trips!(pop, net, n; route, departure = 0.0, headway = 0.0, mode = :car,
+               prefix = "p", from = :home, to = :work) -> Vector{Int32}
+
+Add `n` persons, each with the plan `from → leg(mode, route) → to`, where
+`route` is a vector of link names or ids. Person `k` (1-based) leaves at
+`departure + (k - 1) * headway`. Returns the new person ids.
+"""
+function add_trips!(pop::Population, net::Network, n::Integer; route, departure::Real = 0.0,
+                    headway::Real = 0.0, mode::Symbol = :car, prefix::AbstractString = "p",
+                    from::Symbol = :home, to::Symbol = :work)
+    r = Int32[link_id(net, l) for l in route]
+    start = num_persons(pop)
+    return map(1:n) do k
+        plan = Plan([Activity(from, r[1]; end_time = departure + (k - 1) * headway),
+                     Leg(mode; route = copy(r)),
+                     Activity(to, r[end])])
+        add_person!(pop, "$(prefix)$(start + k)"; plans = [plan])
+    end
+end

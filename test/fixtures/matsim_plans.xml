@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE population SYSTEM "http://www.matsim.org/files/dtd/population_v6.dtd">
+<population>
+  <person id="alice">
+    <attributes>
+      <attribute name="age" class="java.lang.Integer">34</attribute>
+      <attribute name="parish" class="java.lang.String">Arroios</attribute>
+    </attributes>
+    <plan score="12.5" selected="no">
+      <activity type="home" link="1_2" x="500.0" y="0.0" end_time="07:00:00" />
+      <leg mode="walk" trav_time="00:20:00"></leg>
+      <activity type="work" link="2_3" />
+    </plan>
+    <plan selected="yes">
+      <activity type="home" link="1_2" x="500.0" y="0.0" end_time="07:30:00" />
+      <leg mode="car" dep_time="07:30:00">
+        <route type="links" start_link="1_2" end_link="2_3">1_2 2_3</route>
+      </leg>
+      <activity type="work" link="2_3" max_dur="08:00:00" />
+      <leg mode="pt">
+        <route type="default_pt">{"transitRouteId":"r1"}</route>
+      </leg>
+      <activity type="home" link="1_2" />
+    </plan>
+  </person>
+  <person id="bob" age="70">
+    <plan selected="yes">
+      <act type="home" link="2_3" end_time="09:00:00"/>
+    </plan>
+  </person>
+</population>
