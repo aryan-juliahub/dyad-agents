@@ -75,11 +75,14 @@ activities(p::Plan) = Activity[e for e in p.elements if e isa Activity]
 legs(p::Plan) = Leg[e for e in p.elements if e isa Leg]
 
 """
-    VehicleType(id; capacity = 4, pce = 1.0, max_speed_mps = Inf, length_m = 7.5)
+    VehicleType(id; capacity = 4, pce = 1.0, max_speed_mps = Inf, length_m = 7.5,
+                priority = false)
 
 A vehicle kind. `capacity` is the number of persons it carries including
 the driver; `pce` is its passenger-car equivalent, used for both link flow
-and storage; `max_speed_mps` caps link free speed.
+and storage; `max_speed_mps` caps link free speed. `priority` vehicles
+(emergency services) bypass link queues in the simulation: see
+`docs/controllers.md`.
 """
 struct VehicleType
     id::Symbol
@@ -87,9 +90,13 @@ struct VehicleType
     pce::Float64
     max_speed_mps::Float64
     length_m::Float64
+    priority::Bool
 end
-VehicleType(id::Symbol; capacity::Integer = 4, pce::Real = 1.0, max_speed_mps::Real = Inf, length_m::Real = 7.5) =
-    VehicleType(id, capacity, pce, max_speed_mps, length_m)
+VehicleType(id::Symbol, capacity::Integer, pce::Real, max_speed_mps::Real, length_m::Real) =
+    VehicleType(id, capacity, pce, max_speed_mps, length_m, false)
+VehicleType(id::Symbol; capacity::Integer = 4, pce::Real = 1.0, max_speed_mps::Real = Inf, length_m::Real = 7.5,
+            priority::Bool = false) =
+    VehicleType(id, capacity, pce, max_speed_mps, length_m, priority)
 
 "The default private car type: 4 seats, 1 PCE, no speed cap."
 const DEFAULT_CAR = VehicleType(:car)
@@ -282,7 +289,7 @@ function write_population_json(path::AbstractString, pop::Population, net::Netwo
         "format" => "dyadagents-population", "version" => 1,
         "vehicle_types" => [Dict{String,Any}("id" => String(vt.id), "capacity" => vt.capacity, "pce" => vt.pce,
                                              "max_speed_mps" => isfinite(vt.max_speed_mps) ? vt.max_speed_mps : nothing,
-                                             "length_m" => vt.length_m)
+                                             "length_m" => vt.length_m, "priority" => vt.priority)
                             for vt in sort!(collect(values(pop.vehicle_types)); by = vt -> vt.id)],
         "vehicles" => [Dict{String,Any}("id" => v.name, "type" => String(v.type.id)) for v in pop.vehicles],
         "persons" => [Dict{String,Any}(
@@ -310,7 +317,8 @@ function read_population_json(path::AbstractString, net::Network)
     for t in _jget(doc, "vehicle_types", [])
         add_vehicle_type!(pop, VehicleType(Symbol(t["id"]); capacity = _jget(t, "capacity", 4), pce = _jget(t, "pce", 1.0),
                                            max_speed_mps = _jget(t, "max_speed_mps", Inf),
-                                           length_m = _jget(t, "length_m", 7.5)))
+                                           length_m = _jget(t, "length_m", 7.5),
+                                           priority = _jget(t, "priority", false)))
     end
     for v in _jget(doc, "vehicles", [])
         add_vehicle!(pop, v["id"], Symbol(_jget(v, "type", "car")))
