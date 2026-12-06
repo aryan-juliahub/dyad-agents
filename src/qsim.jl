@@ -1,5 +1,6 @@
 export SimConfig, QSim, run!, step!, sim_time, is_finished
 export agents_en_route, link_vehicle_count, link_occupancy, link_storage, set_link_capacity!
+export link_capacity, push_capacity_factor!, pop_capacity_factor!, capacity_factors
 export agent_state, AT_ACTIVITY, DRIVING, TELEPORTING, DONE, ABORTED
 export set_departure_handler!, handle_departure!, resume_plan!
 
@@ -108,12 +109,20 @@ mutable struct LinkQueue
     blocked_since::Float64
     length_m::Float64
     freespeed::Float64
+    capacity_vph::Float64
+    base_storage::Float64
 end
 
 function LinkQueue(l::Link, cfg::SimConfig)
     storage = max(storage_capacity(l; cell_size = cfg.cell_size) * cfg.storage_capacity_factor, 1.0)
     return LinkQueue(Deque{Int32}(), Deque{Int32}(), Int32[], 0.0, storage, _headway(l.capacity_vph, cfg),
-                     -Inf, NaN, l.length_m, l.freespeed_mps)
+                     -Inf, NaN, l.length_m, l.freespeed_mps, l.capacity_vph, storage)
+end
+
+struct CapacityFactor
+    key::Symbol
+    factor::Float64
+    storage::Bool
 end
 
 _headway(capacity_vph, cfg) = 3600.0 / (capacity_vph * cfg.flow_capacity_factor)
@@ -176,6 +185,7 @@ mutable struct QSim{R<:AbstractRNG}
     router::Union{Nothing,Router}
     travel_times::Union{Nothing,TravelTimes}
     departure_handlers::Dict{Symbol,Any}
+    capacity_factors::Dict{Int32,Vector{CapacityFactor}}
 end
 
 function QSim(net::Network, pop::Population; config::SimConfig = SimConfig(),
@@ -190,7 +200,8 @@ function QSim(net::Network, pop::Population; config::SimConfig = SimConfig(),
     sim = QSim(net, pop, config, bus, rng, Int64(0), queues, vehicles, Agent[],
                BinaryMinHeap{Tuple{Float64,Int64,Int32}}(), Int64(0), Int32[],
                falses(num_links(net)), Int32[l.to for l in net.links], Int32[], falses(num_nodes(net)),
-               Int32[], Float64[], 0, 0, DynVehicle[], Ticker[], router, travel_times, Dict{Symbol,Any}())
+               Int32[], Float64[], 0, 0, DynVehicle[], Ticker[], router, travel_times, Dict{Symbol,Any}(),
+               Dict{Int32,Vector{CapacityFactor}}())
     for p in pop.persons
         agent = Agent(1, DONE, 0)
         push!(sim.agents, agent)
@@ -229,7 +240,7 @@ link_vehicle_count(sim::QSim, link::Integer) =
 "PCE currently using the storage of `link` (departing vehicles don't)."
 link_occupancy(sim::QSim, link::Integer) = sim.queues[link].used
 
-"Effective storage capacity of `link` in PCE, after the storage factor."
+"Effective storage capacity of `link` in PCE, after the storage factor and any storage-scaling [`push_capacity_factor!`](@ref)."
 link_storage(sim::QSim, link::Integer) = sim.queues[link].storage
 
 "State of a person: `AT_ACTIVITY`, `DRIVING`, `TELEPORTING`, `DONE` (last activity) or `ABORTED`."
@@ -241,11 +252,84 @@ is_finished(sim::QSim) = agents_en_route(sim) == 0 && isempty(sim.agenda)
 """
     set_link_capacity!(sim, link, capacity_vph)
 
-Change a link's outflow capacity during a run (e.g. a traffic-light failure
-from the coupled model). The flow capacity factor still applies.
+Set the base outflow capacity of `link` during a run. Factors pushed with
+[`push_capacity_factor!`](@ref) still multiply it, and so does the flow
+capacity factor of the [`SimConfig`](@ref).
 """
-set_link_capacity!(sim::QSim, link::Integer, capacity_vph::Real) =
-    (sim.queues[link].headway = _headway(capacity_vph, sim.config); nothing)
+function set_link_capacity!(sim::QSim, link::Integer, capacity_vph::Real)
+    (isfinite(capacity_vph) && capacity_vph >= 0) ||
+        throw(ArgumentError("capacity must be finite and >= 0, got $capacity_vph"))
+    sim.queues[link].capacity_vph = capacity_vph
+    _apply_capacity!(sim, Int32(link))
+    return nothing
+end
+
+"""
+    link_capacity(sim, link) -> Float64
+
+Current outflow capacity of `link` in PCE per hour: its base capacity (the
+network's, or the last [`set_link_capacity!`](@ref)) times every factor of
+[`capacity_factors`](@ref). The flow capacity factor of the sample is not
+included.
+"""
+function link_capacity(sim::QSim, link::Integer)
+    c = sim.queues[link].capacity_vph
+    for f in get(sim.capacity_factors, Int32(link), CapacityFactor[])
+        c *= f.factor
+    end
+    return c
+end
+
+"""
+    push_capacity_factor!(sim, link, key, factor; storage = false)
+
+Multiply the outflow capacity of `link` by `factor` (≥ 0; `0` stops all
+outflow) until [`pop_capacity_factor!`](@ref)`(sim, link, key)`. With
+`storage = true` the link's storage is scaled too. Factors under different
+keys (e.g. `:double_parking` and `:outage`) stack by multiplication;
+pushing an existing key replaces its factor.
+"""
+function push_capacity_factor!(sim::QSim, link::Integer, key::Symbol, factor::Real; storage::Bool = false)
+    (isfinite(factor) && factor >= 0) || throw(ArgumentError("capacity factor must be finite and >= 0, got $factor"))
+    fs = get!(() -> CapacityFactor[], sim.capacity_factors, Int32(link))
+    i = findfirst(f -> f.key === key, fs)
+    i === nothing ? push!(fs, CapacityFactor(key, factor, storage)) : (fs[i] = CapacityFactor(key, factor, storage))
+    _apply_capacity!(sim, Int32(link))
+    return nothing
+end
+
+"""
+    pop_capacity_factor!(sim, link, key) -> factor or nothing
+
+Remove the factor `key` from `link` and return it; `nothing` if `link` has
+no factor under `key`.
+"""
+function pop_capacity_factor!(sim::QSim, link::Integer, key::Symbol)
+    fs = get(sim.capacity_factors, Int32(link), nothing)
+    fs === nothing && return nothing
+    i = findfirst(f -> f.key === key, fs)
+    i === nothing && return nothing
+    f = fs[i]
+    deleteat!(fs, i)
+    isempty(fs) && delete!(sim.capacity_factors, Int32(link))
+    _apply_capacity!(sim, Int32(link))
+    return f.factor
+end
+
+"Factors applied to `link`, as `key => factor` pairs in the order they were pushed."
+capacity_factors(sim::QSim, link::Integer) =
+    [f.key => f.factor for f in get(sim.capacity_factors, Int32(link), CapacityFactor[])]
+
+function _apply_capacity!(sim::QSim, l::Int32)
+    q = sim.queues[l]
+    storage = q.base_storage
+    for f in get(sim.capacity_factors, l, CapacityFactor[])
+        f.storage && (storage *= f.factor)
+    end
+    q.headway = _headway(link_capacity(sim, l), sim.config)
+    q.storage = storage
+    return nothing
+end
 
 """
     step!(sim, Δt) -> sim
@@ -534,7 +618,7 @@ function _move_link!(sim::QSim, l::Int32, t::Float64)
         else
             break
         end
-        q.next_slot < t + tick - 1e-9 || break
+        q.next_slot < t + tick - 1e-9 && isfinite(q.headway) || break
         nl = veh.route[veh.pos+1]
         nq = sim.queues[nl]
         if nq.used >= nq.storage - 1e-9

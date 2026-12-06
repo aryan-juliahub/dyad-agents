@@ -52,3 +52,82 @@ DyadAgents.on_stop_end(c::SelfPoker, sim, veh, tag, t) = push!(c.stop_ends, t)
         @test c.idle_times == [10.0, 110.0]
     end
 end
+
+# Times at which vehicles leave `link`.
+cf_leave_times(log, link) = [e.time for e in log.events if e isa LinkLeave && e.link == link]
+
+@testset "core: stacked capacity factors" begin
+    @testset "factors multiply the base capacity" begin
+        net = bottleneck_network(; capacity_vph = 3600, lanes = 2)
+        bn = link_id(net, "bottleneck")
+        sim = QSim(net, Population(); config = SimConfig(flow_capacity_factor = 0.5))
+        base_storage = link_storage(sim, bn)
+        @test link_capacity(sim, bn) == 3600
+        push_capacity_factor!(sim, bn, :outage, 0.5)
+        push_capacity_factor!(sim, bn, :double_parking, 0.5; storage = true)
+        @test link_capacity(sim, bn) == 900
+        @test capacity_factors(sim, bn) == [:outage => 0.5, :double_parking => 0.5]
+        @test sim.queues[bn].headway == 3600 / (900 * 0.5)
+        @test link_storage(sim, bn) == base_storage / 2
+        push_capacity_factor!(sim, bn, :outage, 0.25)        # same key: replaced
+        @test link_capacity(sim, bn) == 450
+        set_link_capacity!(sim, bn, 1200)                    # new base, factors kept
+        @test link_capacity(sim, bn) == 1200 * 0.25 * 0.5
+        @test pop_capacity_factor!(sim, bn, :double_parking) == 0.5
+        @test link_storage(sim, bn) == base_storage
+        @test pop_capacity_factor!(sim, bn, :double_parking) === nothing
+        @test pop_capacity_factor!(sim, bn, :outage) == 0.25
+        @test link_capacity(sim, bn) == 1200
+        @test isempty(capacity_factors(sim, bn))
+        @test_throws ArgumentError push_capacity_factor!(sim, bn, :x, -1)
+        @test_throws ArgumentError push_capacity_factor!(sim, bn, :x, Inf)
+    end
+    @testset "outflow follows the stacked capacity" begin
+        # 3600 veh/h halved twice: one vehicle every 4 s; a closed link lets nobody out.
+        net = bottleneck_network(; capacity_vph = 3600)
+        bn = link_id(net, "bottleneck")
+        pop = Population()
+        add_trips!(pop, net, 30; route = ["in", "bottleneck", "out"], departure = 0.0)
+        sim = QSim(net, pop)
+        log = subscribe!(sim.bus, EventLog())
+        push_capacity_factor!(sim, bn, :outage, 0.5)
+        push_capacity_factor!(sim, bn, :double_parking, 0.5)
+        run!(sim; until = 200)
+        ex = cf_leave_times(log, bn)
+        @test length(ex) >= 10
+        @test all(≈(4.0), diff(ex))
+        push_capacity_factor!(sim, bn, :outage, 0.0)
+        n = length(cf_leave_times(log, bn))
+        run!(sim; until = 400)
+        @test length(cf_leave_times(log, bn)) == n
+        pop_capacity_factor!(sim, bn, :outage)
+        run!(sim; until = 600)
+        ex = cf_leave_times(log, bn)
+        @test length(ex) == 30
+        @test all(≈(2.0), diff(ex[n+1:end]))
+    end
+    @testset "double parking keeps an outage on the same link" begin
+        net = Network()
+        for i in 1:4
+            add_node!(net, "n$i", 100.0 * i, 0.0)
+        end
+        for (name, a, b) in (("a", 1, 2), ("b", 2, 3), ("c", 3, 4), ("back", 4, 1))
+            add_link!(net, name, "n$a", "n$b"; length_m = 100, freespeed_mps = 10, capacity_vph = 1800)
+        end
+        a, b = link_id(net, "a"), link_id(net, "b")
+        dep = FreightDepot("d", a; vans = 1, open = 0.0, close = 3600.0)
+        demands = [FreightDemand(1, b, 1.0; open = 0, close = 3600, service_s = 100)]
+        tour = FreightTour(1, Int32[1], [10.0], 0.0, 1.0, 0.0)
+        sim = QSim(net, Population())
+        fleet = FreightFleet(net, [dep], demands, [tour]; double_parking = true, double_parking_factor = 0.5)
+        add_freight_vans!(sim, fleet)
+        push_capacity_factor!(sim, b, :outage, 0.4)
+        run!(sim; until = 50)                                 # van on b from t = 10 to 110
+        @test capacity_factors(sim, b) == [:outage => 0.4, :double_parking => 0.5]
+        @test link_capacity(sim, b) ≈ 1800 * 0.4 * 0.5
+        run!(sim; until = 3600)
+        @test fleet.service_start == [10.0]
+        @test capacity_factors(sim, b) == [:outage => 0.4]
+        @test link_capacity(sim, b) ≈ 1800 * 0.4
+    end
+end

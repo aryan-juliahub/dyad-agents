@@ -91,7 +91,8 @@ the window if early (`Stop` tag `:wait`), serves (`Stop` tag `:deliver`),
 and after the last stop drives back and retires. Stops are off the lane.
 With `double_parking = true`, the link a van serves from has its outflow
 capacity multiplied by `double_parking_factor` (default 0.5) for as long
-as any van stands there, restored to the network's capacity afterwards.
+as any van stands there, as the capacity factor `:double_parking` (see
+`push_capacity_factor!`), which stacks with other factors on the link.
 `FREIGHT_VAN` is `VehicleType(:freight; pce = 1.5)`; the payload lives on
 the depot. Events: `:delivery` `(demand, late_s)`, `:depot_return` `(tour,)`.
 
@@ -190,9 +191,7 @@ the share of unit time away from the station on a call.
 - Dispatch runs at the start of a step, before stops end, so a unit that
   clears at `t` is dispatchable at the next tick (taxis take a queued
   request at once when they become free).
-- Double parking changes outflow capacity only, not storage, and is
-  restored to the network's capacity, which would override another change
-  made to the same link with `set_link_capacity!` meanwhile.
+- Double parking changes outflow capacity only, not storage.
 - No ride pooling, no driver shifts or breaks (cars serve from their start
   time to the end), no van reloading during the day, one shipment per
   stop.
