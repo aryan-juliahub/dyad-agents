@@ -67,7 +67,9 @@ readback once. Each value may be one symbolic variable or a vector of
 them. After a write it calls `u_modified!(integ, true)`, so the solver
 does not reuse derivative information from before the change; a step is
 `step!(integ, Δt, true)`, which stops exactly at the next exchange. Inputs
-must be parameters without a binding. Unknown input names raise a
+must be parameters without a binding. Pick a stiff solver (`FBDF`) when
+inputs can make the model stiff: on `LisbonCoupled` with a feeder fault
+the default auto-switching solver took millions of steps per hour. Unknown input names raise a
 `KeyError`; a failed integration raises an error.
 
 ## Helpers for inputs
