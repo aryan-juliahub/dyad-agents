@@ -9,4 +9,5 @@ using Test
     include("test_population.jl")
     include("test_events.jl")
     include("test_qsim.jl")
+    include("test_synthpop.jl")
 end
