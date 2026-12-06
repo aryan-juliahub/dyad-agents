@@ -201,16 +201,16 @@ the share of unit time away from the station on a call.
 
 ## Controller API notes
 
-Gaps found while building on `docs/controllers.md`, and the workaround
-used here:
+Gaps found while building on `docs/controllers.md`, all since closed in
+the core:
 
-| Missing | Workaround here | Change that would remove it |
-|---|---|---|
-| `poke!` from inside `on_idle` leaves the vehicle's wake flag set once the returned task starts, so later pokes are ignored | never poke the vehicle whose `on_idle` is running | clear `wake_pending` when a task is started, or ignore self-pokes |
-| one-to-all search | `ETATree` in `services/common.jl` | move it into `routing.jl` next to `Router` |
-| current capacity of a link | restore `net.links[l].capacity_vph` | `link_capacity(sim, l)` getter, or stacked capacity factors |
-| time left on the current link | ETA from the link's end | `vehicle_exit_time(sim, v)` |
-| ticks after wake-ups | taxis self-assign in `on_idle` | optional `tick_phase = :after_wakeups` |
+| Was missing | Now |
+|---|---|
+| `poke!` from inside `on_idle` left the wake flag set, so later pokes were ignored | a self-poke from `on_idle` is a no-op; the taxi fleet assigns from `on_idle` directly |
+| one-to-all search | `ETATree` lives in `routing.jl` next to `Router` |
+| current capacity of a link | `link_capacity(sim, l)`; double parking is the keyed factor `:double_parking` (`push_capacity_factor!`), which stacks with others such as `:outage` |
+| time left on the current link | `time_left_on_link(sim, v)`; dispatchers rank with `eta(tree, sim, v)` |
+| ticks after wake-ups | `tick_phase(ctrl) = :after_wakeups` (opt-in; the fleets keep the default `:start`) |
 
 ## Lisbon
 
