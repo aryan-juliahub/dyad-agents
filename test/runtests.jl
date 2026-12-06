@@ -10,4 +10,5 @@ using Test
     include("test_events.jl")
     include("test_qsim.jl")
     include("test_routing.jl")
+    include("test_replanning.jl")
 end
