@@ -1,26 +1,13 @@
-# Stub (milestone M2). Planned API; no methods yet.
+export poisson_count, travel_time_matrix
+export FreightDemand, FreightDepot, FreightTour, FreightDemandConfig, FreightFleet, FREIGHT_VAN
+export generate_freight_demand, solve_vrptw, vrptw_route_time, assign_depots, plan_freight_tours
+export add_freight_vans!, freight_kpis
+export RideRequest, TaxiFleet, TAXI_HOURLY_PROFILE, synthetic_ride_requests, ride_requests, add_taxis!
+export taxi_kpis, ride_status, connect_persons!
+export EmergencyStation, Incident, IncidentConfig, EmergencyService, ambulance_type, fire_engine_type
+export poisson_incidents, add_emergency_units!, emergency_kpis, response_times
 
-"""
-    FreightTour(depot_link, stops, vehicle)
-
-Planned: delivery-van tours from depots as ordinary plans with `:delivery`
-activities driven by a dedicated vehicle type.
-"""
-function FreightTour end
-
-"""
-    TaxiFleet(vehicles; dispatcher = :nearest_idle)
-
-Planned: ride-hailing; a request (person, origin link, destination link)
-is served by the nearest idle vehicle. Events: `TaxiRequest`,
-`TaxiPickup`, `TaxiDropoff` (subtypes of [`Event`](@ref)).
-"""
-function TaxiFleet end
-
-"""
-    EmergencyService(stations, incident_rate; rng)
-
-Planned: random incidents served by emergency vehicles that skip link
-queues (priority), while still being counted in link volumes.
-"""
-function EmergencyService end
+include("services/common.jl")
+include("services/freight.jl")
+include("services/taxi.jl")
+include("services/emergency.jl")

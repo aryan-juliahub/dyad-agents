@@ -540,13 +540,3 @@ function _pattern_links(net, sched, router, segcache, stops, mask)
     end
     return links, idx
 end
-
-"""
-    TransitAgent
-
-Planned: transit vehicles as agents with a passenger capacity
-(`VehicleType.capacity`); boarding and alighting at stops, denied boarding
-when full. New events (e.g. `TransitDriverStarts`, `VehicleArrivesAtFacility`,
-`VehicleDepartsAtFacility`) subtype [`Event`](@ref).
-"""
-function TransitAgent end

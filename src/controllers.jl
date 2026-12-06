@@ -1,6 +1,7 @@
 export VehicleController, VehicleTask, DriveTo, Stop, Wait, Park, Retire
-export on_idle, on_arrival, on_stop_end, tick!, wants_tick, tick_interval, every
+export on_idle, on_arrival, on_stop_end, tick!, wants_tick, tick_interval, tick_phase, every
 export add_dynamic_vehicle!, add_controller!, poke!, reroute!
+export time_left_on_link
 export vehicle_link, vehicle_state, vehicle_route, vehicle_controller, dynamic_vehicles, router, travel_times
 
 # --- tasks ------------------------------------------------------------------
@@ -82,9 +83,10 @@ on_stop_end(::VehicleController, sim, veh, tag, t) = nothing
 """
     tick!(ctrl, sim, t)
 
-Periodic callback for controllers with [`wants_tick`](@ref)` = true`, run at
-the start of a simulation step before any vehicle moves, every
-[`tick_interval`](@ref) seconds from registration. Default: nothing.
+Periodic callback for controllers with [`wants_tick`](@ref)` = true`, run
+every [`tick_interval`](@ref) seconds from registration, before any vehicle
+moves in the step: at its start or after its wake-ups, as
+[`tick_phase`](@ref) says. Default: nothing.
 """
 tick!(::VehicleController, sim, t) = nothing
 
@@ -93,6 +95,16 @@ wants_tick(::VehicleController) = false
 
 "Seconds between [`tick!`](@ref) calls; `0` (the default) means every simulation step."
 tick_interval(::VehicleController) = 0.0
+
+"""
+    tick_phase(ctrl) -> Symbol
+
+When in a step [`tick!`](@ref) runs. `:start` (the default): before the
+step's wake-ups, so a vehicle whose stop ends at `t` is still `:stopped`.
+`:after_wakeups`: after them, so vehicles freed at `t` are idle and can be
+dispatched at once; pokes made then are handled before vehicles move.
+"""
+tick_phase(::VehicleController) = :start
 
 """
     every(ctrl, Δt) -> VehicleController
@@ -113,6 +125,7 @@ on_stop_end(c::Every, sim, veh, tag, t) = on_stop_end(c.inner, sim, veh, tag, t)
 tick!(c::Every, sim, t) = tick!(c.inner, sim, t)
 wants_tick(::Every) = true
 tick_interval(c::Every) = c.interval
+tick_phase(c::Every) = tick_phase(c.inner)
 
 # --- registration -----------------------------------------------------------
 
@@ -135,9 +148,10 @@ function add_dynamic_vehicle!(sim::QSim, ctrl::VehicleController, vt::VehicleTyp
     k = Int32(length(sim.dyn) + 1)
     push!(sim.vehicles, SimVehicle(0, Int32[l], 1, 0.0, vt.pce, vt.max_speed_mps, mode, k, vt.priority))
     v = Int32(length(sim.vehicles))
-    push!(sim.dyn, DynVehicle(v, ctrl, mode, l, :idle, :none, true))
+    d = DynVehicle(v, ctrl, mode, l, :idle, :none, true, 0, false)
+    push!(sim.dyn, d)
     add_controller!(sim, ctrl)
-    _schedule!(sim, Float64(start_time), -k)
+    _schedule_dyn!(sim, d, Float64(start_time))
     return v
 end
 add_dynamic_vehicle!(sim::QSim, ctrl::VehicleController, type::Symbol; kw...) =
@@ -156,7 +170,10 @@ function add_controller!(sim::QSim, ctrl::VehicleController)
     any(tk -> tk.controller === ctrl, sim.tickers) && return ctrl
     Δt = Float64(tick_interval(ctrl))
     Δt >= 0 || throw(ArgumentError("tick_interval must be >= 0"))
-    push!(sim.tickers, Ticker(ctrl, Δt, sim_time(sim)))
+    phase = tick_phase(ctrl)
+    phase in (:start, :after_wakeups) ||
+        throw(ArgumentError("tick_phase must be :start or :after_wakeups, got $(repr(phase))"))
+    push!(sim.tickers, Ticker(ctrl, Δt, sim_time(sim), phase === :after_wakeups))
     return ctrl
 end
 
@@ -187,6 +204,29 @@ function vehicle_link(sim::QSim, veh::Integer)
     return sv.route[sv.pos]
 end
 
+"""
+    time_left_on_link(sim, veh) -> Float64
+
+Seconds until driving dynamic vehicle `veh` reaches the end of its
+[`vehicle_link`](@ref) at free flow: the rest of its free-flow crossing
+time, `0` once that has passed (queued, or waiting to depart) and for a
+vehicle that is not driving. Queueing delay ahead is not included.
+"""
+function time_left_on_link(sim::QSim, veh::Integer)
+    d = _dyn(sim, veh)
+    d.state === :driving || return 0.0
+    return max(0.0, sim.vehicles[veh].exit_time - sim_time(sim))
+end
+
+"""
+    eta(tree, sim, veh) -> Float64
+
+After [`eta_to!`](@ref): time for dynamic vehicle `veh` to reach the end of
+the target, from where it is now: [`time_left_on_link`](@ref) plus
+[`eta`](@ref)`(tree, vehicle_link(sim, veh))`.
+"""
+eta(e::ETATree, sim::QSim, veh::Integer) = time_left_on_link(sim, veh) + eta(e, vehicle_link(sim, veh))
+
 "Remaining route of a driving dynamic vehicle, from its current link (empty when not driving)."
 function vehicle_route(sim::QSim, veh::Integer)
     d = _dyn(sim, veh)
@@ -212,13 +252,23 @@ emit!(sim::QSim, e::Event) = emit!(sim.bus, e)
 Wake an `:idle` or `:parked` dynamic vehicle: [`on_idle`](@ref) runs in the
 current step if the step's wake-ups are still being processed (from
 [`tick!`](@ref), or between [`step!`](@ref) calls), otherwise in the next.
-No-op for vehicles that are driving, stopped, retired or already woken.
+No-op for vehicles that are driving, stopped, retired or already woken, and
+for a vehicle poked from its own [`on_idle`](@ref): the task that `on_idle`
+returns is what happens next.
 """
 function poke!(sim::QSim, veh::Integer)
     d = _dyn(sim, veh)
-    (d.state === :idle || d.state === :parked) && !d.wake_pending || return nothing
+    (d.state === :idle || d.state === :parked) && !d.wake_pending && !d.in_idle || return nothing
     d.wake_pending = true
-    _schedule!(sim, sim_time(sim), -sim.vehicles[veh].dyn)
+    _schedule_dyn!(sim, d, sim_time(sim))
+    return nothing
+end
+
+# A dynamic vehicle has at most one live agenda entry (start, poke or stop
+# end), named by `wake_seq`; entries with another sequence number are stale.
+function _schedule_dyn!(sim::QSim, d::DynVehicle, t::Float64)
+    _schedule!(sim, t, -sim.vehicles[d.vehicle].dyn)
+    d.wake_seq = sim.seq
     return nothing
 end
 
@@ -259,13 +309,16 @@ end
 
 const _MAX_INSTANT_TASKS = 10_000
 
-function _dyn_wake!(sim::QSim, k::Integer, t::Float64)
+function _dyn_wake!(sim::QSim, k::Integer, t::Float64, seq::Integer)
     d = sim.dyn[k]
+    seq == d.wake_seq || return nothing
+    d.wake_seq = 0
     if d.state === :stopped
         d.state = :idle
         emit!(sim.bus, VehicleDepartsStop(t, d.vehicle, d.link, d.tag))
         on_stop_end(d.controller, sim, d.vehicle, d.tag, t)
     elseif d.state === :idle || d.state === :parked
+        d.state = :idle
         d.wake_pending = false
     else
         return nothing
@@ -289,7 +342,13 @@ function _dyn_next_task!(sim::QSim, d::DynVehicle, t::Float64)
     v = d.vehicle
     for _ in 1:_MAX_INSTANT_TASKS
         d.state === :idle || return nothing
-        task = on_idle(d.controller, sim, v, t)
+        d.in_idle = true
+        task = try
+            on_idle(d.controller, sim, v, t)
+        finally
+            d.in_idle = false
+        end
+        task === nothing || task isa Wait || (d.wake_pending = false; d.wake_seq = 0)
         if task === nothing || task isa Wait
             return nothing
         elseif task isa Park
@@ -302,7 +361,7 @@ function _dyn_next_task!(sim::QSim, d::DynVehicle, t::Float64)
             d.state = :stopped
             d.tag = task.tag
             emit!(sim.bus, VehicleArrivesStop(t, v, d.link, task.tag))
-            _schedule!(sim, t + task.duration, -sim.vehicles[v].dyn)
+            _schedule_dyn!(sim, d, t + task.duration)
             return nothing
         elseif task isa DriveTo
             route = _plan_route(sim, d, d.link, task.link, task.route, t)
@@ -334,12 +393,15 @@ function _next_tick_due(sim::QSim)
     return t
 end
 
-function _run_tickers!(sim::QSim, t::Float64)
+# Runs the due tickers of one phase; `true` if any ran.
+function _run_tickers!(sim::QSim, t::Float64, after_wakeups::Bool)
     step = sim.config.tick
+    ran = false
     for tk in sim.tickers
-        tk.next_due <= t + 1e-9 || continue
+        (tk.after_wakeups == after_wakeups && tk.next_due <= t + 1e-9) || continue
         tick!(tk.controller, sim, t)
         tk.next_due = tk.interval == 0 ? t + step : max(tk.next_due + tk.interval, t + step)
+        ran = true
     end
-    return nothing
+    return ran
 end

@@ -282,7 +282,8 @@ end
     write_population_json(path, pop, net)
 
 Write `pop` in the DyadAgents population JSON format (`docs/formats.md`).
-Links are written by external name, so the file goes with `net`.
+Links are written by external name, so the file goes with `net`. A path
+ending in `.gz` is written gzip-compressed.
 """
 function write_population_json(path::AbstractString, pop::Population, net::Network)
     doc = Dict{String,Any}(
@@ -300,7 +301,15 @@ function write_population_json(path::AbstractString, pop::Population, net::Netwo
                         for pl in p.plans],
         ) for p in pop.persons],
     )
-    open(io -> JSON.json(io, doc; pretty = true), path, "w")
+    open(path, "w") do io
+        if endswith(path, ".gz")
+            gz = CodecZlib.GzipCompressorStream(io; level = 9)
+            JSON.json(gz, doc; pretty = true)
+            close(gz)
+        else
+            JSON.json(io, doc; pretty = true)
+        end
+    end
     return path
 end
 
@@ -308,10 +317,13 @@ end
     read_population_json(path, net) -> Population
 
 Read the DyadAgents population JSON format (`docs/formats.md`), resolving
-link names against `net`.
+link names against `net`. Gzip-compressed files are read transparently.
 """
 function read_population_json(path::AbstractString, net::Network)
-    doc = JSON.parse(read(path, String))
+    bytes = read(path)
+    length(bytes) >= 2 && bytes[1] == 0x1f && bytes[2] == 0x8b &&
+        (bytes = CodecZlib.transcode(CodecZlib.GzipDecompressor, bytes))
+    doc = JSON.parse(String(bytes))
     get(doc, "format", "") == "dyadagents-population" || throw(ArgumentError("$path is not a dyadagents-population file"))
     pop = Population()
     for t in _jget(doc, "vehicle_types", [])
