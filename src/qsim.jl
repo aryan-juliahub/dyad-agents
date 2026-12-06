@@ -92,6 +92,7 @@ mutable struct Ticker
     controller::VehicleController
     interval::Float64
     next_due::Float64
+    after_wakeups::Bool
 end
 
 # A link is a FIFO `lane` of vehicles that entered it, plus `waiting`
@@ -370,11 +371,10 @@ run!(sim::QSim; until::Real = sim.config.end_time) = step!(sim, until - sim_time
 
 function _tick!(sim::QSim)
     t = sim_time(sim)
-    isempty(sim.tickers) || _run_tickers!(sim, t)
-    agenda = sim.agenda
-    while !isempty(agenda) && first(agenda)[1] <= t + 1e-9
-        _, s, p = pop!(agenda)
-        p > 0 ? _wake!(sim, p, t) : _dyn_wake!(sim, -p, t, s)
+    isempty(sim.tickers) || _run_tickers!(sim, t, false)
+    _process_wakeups!(sim, t)
+    if !isempty(sim.tickers)
+        _run_tickers!(sim, t, true) && _process_wakeups!(sim, t)
     end
     nodes = sim.node_work
     empty!(nodes)
@@ -395,6 +395,15 @@ function _tick!(sim::QSim)
         keep = !(isempty(q.lane) && isempty(q.waiting) && isempty(q.fast))
         sim.is_active[l] = keep
         keep
+    end
+    return nothing
+end
+
+function _process_wakeups!(sim::QSim, t::Float64)
+    agenda = sim.agenda
+    while !isempty(agenda) && first(agenda)[1] <= t + 1e-9
+        _, s, p = pop!(agenda)
+        p > 0 ? _wake!(sim, p, t) : _dyn_wake!(sim, -p, t, s)
     end
     return nothing
 end

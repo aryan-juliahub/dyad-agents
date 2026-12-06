@@ -1,5 +1,5 @@
 export VehicleController, VehicleTask, DriveTo, Stop, Wait, Park, Retire
-export on_idle, on_arrival, on_stop_end, tick!, wants_tick, tick_interval, every
+export on_idle, on_arrival, on_stop_end, tick!, wants_tick, tick_interval, tick_phase, every
 export add_dynamic_vehicle!, add_controller!, poke!, reroute!
 export time_left_on_link
 export vehicle_link, vehicle_state, vehicle_route, vehicle_controller, dynamic_vehicles, router, travel_times
@@ -83,9 +83,10 @@ on_stop_end(::VehicleController, sim, veh, tag, t) = nothing
 """
     tick!(ctrl, sim, t)
 
-Periodic callback for controllers with [`wants_tick`](@ref)` = true`, run at
-the start of a simulation step before any vehicle moves, every
-[`tick_interval`](@ref) seconds from registration. Default: nothing.
+Periodic callback for controllers with [`wants_tick`](@ref)` = true`, run
+every [`tick_interval`](@ref) seconds from registration, before any vehicle
+moves in the step: at its start or after its wake-ups, as
+[`tick_phase`](@ref) says. Default: nothing.
 """
 tick!(::VehicleController, sim, t) = nothing
 
@@ -94,6 +95,16 @@ wants_tick(::VehicleController) = false
 
 "Seconds between [`tick!`](@ref) calls; `0` (the default) means every simulation step."
 tick_interval(::VehicleController) = 0.0
+
+"""
+    tick_phase(ctrl) -> Symbol
+
+When in a step [`tick!`](@ref) runs. `:start` (the default): before the
+step's wake-ups, so a vehicle whose stop ends at `t` is still `:stopped`.
+`:after_wakeups`: after them, so vehicles freed at `t` are idle and can be
+dispatched at once; pokes made then are handled before vehicles move.
+"""
+tick_phase(::VehicleController) = :start
 
 """
     every(ctrl, Δt) -> VehicleController
@@ -114,6 +125,7 @@ on_stop_end(c::Every, sim, veh, tag, t) = on_stop_end(c.inner, sim, veh, tag, t)
 tick!(c::Every, sim, t) = tick!(c.inner, sim, t)
 wants_tick(::Every) = true
 tick_interval(c::Every) = c.interval
+tick_phase(c::Every) = tick_phase(c.inner)
 
 # --- registration -----------------------------------------------------------
 
@@ -158,7 +170,10 @@ function add_controller!(sim::QSim, ctrl::VehicleController)
     any(tk -> tk.controller === ctrl, sim.tickers) && return ctrl
     Δt = Float64(tick_interval(ctrl))
     Δt >= 0 || throw(ArgumentError("tick_interval must be >= 0"))
-    push!(sim.tickers, Ticker(ctrl, Δt, sim_time(sim)))
+    phase = tick_phase(ctrl)
+    phase in (:start, :after_wakeups) ||
+        throw(ArgumentError("tick_phase must be :start or :after_wakeups, got $(repr(phase))"))
+    push!(sim.tickers, Ticker(ctrl, Δt, sim_time(sim), phase === :after_wakeups))
     return ctrl
 end
 
@@ -377,12 +392,15 @@ function _next_tick_due(sim::QSim)
     return t
 end
 
-function _run_tickers!(sim::QSim, t::Float64)
+# Runs the due tickers of one phase; `true` if any ran.
+function _run_tickers!(sim::QSim, t::Float64, after_wakeups::Bool)
     step = sim.config.tick
+    ran = false
     for tk in sim.tickers
-        tk.next_due <= t + 1e-9 || continue
+        (tk.after_wakeups == after_wakeups && tk.next_due <= t + 1e-9) || continue
         tick!(tk.controller, sim, t)
         tk.next_due = tk.interval == 0 ? t + step : max(tk.next_due + tk.interval, t + step)
+        ran = true
     end
-    return nothing
+    return ran
 end

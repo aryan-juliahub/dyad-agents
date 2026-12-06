@@ -34,9 +34,10 @@ Define methods for your controller type. All are optional.
 | `on_idle(ctrl, sim, veh, t)` | the vehicle has nothing to do: at `start_time`, after an arrival, after a stop, when poked | a task, or `nothing` (= `Wait()`) |
 | `on_arrival(ctrl, sim, veh, link, t)` | the vehicle reached the end of its `DriveTo` link; runs before `on_idle` | ignored |
 | `on_stop_end(ctrl, sim, veh, tag, t)` | a `Stop` ended; runs before `on_idle` | ignored |
-| `tick!(ctrl, sim, t)` | at the start of a step, only if `wants_tick(ctrl) == true` | ignored |
+| `tick!(ctrl, sim, t)` | at the start of a step (or after its wake-ups, see `tick_phase`), only if `wants_tick(ctrl) == true` | ignored |
 | `wants_tick(ctrl)` | once, at registration | `Bool`, default `false` |
 | `tick_interval(ctrl)` | once, at registration | seconds between ticks, default `0` = every step |
+| `tick_phase(ctrl)` | once, at registration | `:start` (default) or `:after_wakeups`; see [Order within a step](#order-within-a-step) |
 
 `every(ctrl, Δt)` wraps a controller so that its `tick!` runs every `Δt`
 seconds, starting when it is registered, and forwards everything else.
@@ -92,12 +93,22 @@ column.
 
 At time `t` the simulation:
 
-1. calls `tick!` of every controller that is due;
+1. calls `tick!` of every due controller with `tick_phase = :start` (the
+   default);
 2. processes wake-ups due by `t`, in schedule order: activity ends, stop
    ends, start times and pokes (pokes made here are processed in this same
    pass);
-3. moves vehicles through nodes. Arrivals call `on_arrival` and `on_idle`
+3. calls `tick!` of every due controller with `tick_phase = :after_wakeups`,
+   then processes the pokes it made;
+4. moves vehicles through nodes. Arrivals call `on_arrival` and `on_idle`
    right away, so a vehicle can arrive and leave again in the same step.
+
+So a `:start` dispatcher sees a vehicle whose stop ends at `t` as
+`:stopped`, and can only send it at its next tick; an `:after_wakeups`
+dispatcher sees it idle and sends it in this step. Vehicles that arrive
+in step 4 are idle only from the next step for both. Opt in with
+`DyadAgents.tick_phase(::MyDispatcher) = :after_wakeups`; `every`
+forwards it.
 
 A chain of tasks that takes no time (e.g. `DriveTo` the current link in a
 loop) is cut off with an error after 10 000 tasks.

@@ -159,3 +159,43 @@ DyadAgents.on_idle(c::CfDriver, sim, veh, t) = isempty(c.to) ? Wait() : DriveTo(
     @test time_left_on_link(sim, v) == 0.0
     @test eta(tree, sim, v) == eta(tree, r4) == 100.0
 end
+
+# Every 60 s, hands each idle vehicle its next queued task; vehicles only
+# act on tasks handed out (`ready`).
+mutable struct CfDispatch{P} <: VehicleController
+    queued::Dict{Int32,Vector{Any}}
+    ready::Dict{Int32,Vector{Any}}
+    sent::Vector{Float64}
+end
+CfDispatch{P}() where {P} = CfDispatch{P}(Dict{Int32,Vector{Any}}(), Dict{Int32,Vector{Any}}(), Float64[])
+DyadAgents.tick_phase(::CfDispatch{P}) where {P} = P
+DyadAgents.wants_tick(::CfDispatch) = true
+DyadAgents.tick_interval(::CfDispatch) = 60.0
+function DyadAgents.tick!(c::CfDispatch, sim, t)
+    for (v, q) in c.queued
+        (vehicle_state(sim, v) == :idle && isempty(c.ready[v]) && !isempty(q)) || continue
+        push!(c.ready[v], popfirst!(q))
+        push!(c.sent, t)
+        poke!(sim, v)
+    end
+end
+DyadAgents.on_idle(c::CfDispatch, sim, veh, t) = isempty(c.ready[veh]) ? Wait() : popfirst!(c.ready[veh])
+
+@testset "core: tick phase" begin
+    # A 120 s stop from t = 0 ends exactly on the 120 s tick.
+    function dispatch_time(P)
+        sim = QSim(cf_ring(), Population())
+        log = subscribe!(sim.bus, EventLog())
+        c = CfDispatch{P}()
+        v = add_dynamic_vehicle!(sim, c, DEFAULT_CAR; start_link = "r1", start_time = 0.0)
+        c.ready[v] = Any[Stop(120)]
+        c.queued[v] = Any[DriveTo("r3")]
+        run!(sim; until = 600)
+        return c.sent, [e.time for e in log.events if e isa VehicleEntersTraffic]
+    end
+    @test dispatch_time(:start) == ([180.0], [180.0])
+    @test dispatch_time(:after_wakeups) == ([120.0], [120.0])
+    @test tick_phase(every(CfDispatch{:after_wakeups}(), 30)) == :after_wakeups
+    sim = QSim(cf_ring(), Population())
+    @test_throws ArgumentError add_controller!(sim, CfDispatch{:later}())
+end
