@@ -808,6 +808,9 @@ the rest of that slot on every day. Trucks plan to be back at the depot
 partly loaded truck with no work waits up to `max_wait` seconds where it
 is, then returns to the depot with its load; it unloads when full or at
 the end of its shift, so it makes no half-empty trips to the plant.
+While `unload_open[]` is `false` (e.g. the plant's bunker is full), a
+truck reaching the plant is refused (`:unload_refused`, kg) and waits
+`refused_wait_s` seconds there before it tries again.
 
 Events (`ControllerEvent` kinds, `data` fields): `:bin_emptied` (bin, kg,
 fill, partial), `:bin_overflow_start` (bin), `:bin_overflow_end` (bin,
@@ -850,13 +853,16 @@ mutable struct WasteSystem{G<:WasteGeneration,S<:WasteStrategy,R<:AbstractRNG} <
     to_link::Dict{Tuple{Int32,Int},Vector{Float64}}
     bus::EventBus
     plan_tt::Union{Nothing,TravelTimes}
+    unload_open::Base.RefValue{Bool}
+    refused_wait_s::Float64
 end
 
 function WasteSystem(net::Network, bins::Vector{Bin}, trucks::Vector{Truck}; generation::WasteGeneration,
                      strategy::WasteStrategy = FixedRounds(), sectors = nothing, shares = Dict(:mixed => 1.0),
                      k_nearest::Integer = 3, update_interval::Real = 60.0, sample_interval::Real = 900.0,
                      rng::AbstractRNG = StableRNG(0), mode::Symbol = :car, plan_period::Real = 86400.0,
-                     plan_bucket::Real = 3600.0, slack::Real = 0.0, max_wait::Real = 1800.0)
+                     plan_bucket::Real = 3600.0, slack::Real = 0.0, max_wait::Real = 1800.0,
+                     unload_open::Base.RefValue{Bool} = Ref(true), refused_wait_s::Real = 600.0)
     update_interval > 0 || throw(ArgumentError("update_interval must be > 0"))
     for (i, b) in enumerate(bins)
         b.id = i
@@ -900,7 +906,7 @@ function WasteSystem(net::Network, bins::Vector{Bin}, trucks::Vector{Truck}; gen
                        sum(b -> b.fill, bins; init = 0.0), 0.0, 0.0,
                        Dict{Symbol,Dict{Int32,Vector{Int32}}}(), Dict{Symbol,_Grid}(), zeros(Int32, length(bins)),
                        Dict{Int32,Int32}(), Dict{Tuple{Int,Int},_Plan}(), Dict{Tuple{Int32,Int},Vector{Float64}}(),
-                       EventBus(), nothing)
+                       EventBus(), nothing, unload_open, Float64(refused_wait_s))
 end
 
 Base.show(io::IO, s::WasteSystem) = print(io, "WasteSystem(", length(s.bins), " bins, ", length(s.trucks), " trucks, ",
@@ -1114,6 +1120,10 @@ function on_idle(sys::WasteSystem, sim, veh, t)
         tr.doing = :collect
         return Stop(tr.service_s; tag = :collect)
     elseif tr.doing === :to_unload
+        if !sys.unload_open[]
+            emit!(sim.bus, ControllerEvent(t, tr.vehicle, :unload_refused, (kg = tr.load,)))
+            return Stop(sys.refused_wait_s; tag = :refused)
+        end
         tr.doing = :unload
         return Stop(tr.unload_s; tag = :unload)
     end

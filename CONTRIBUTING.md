@@ -7,7 +7,7 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 CI runs the same on Julia 1.10 and the latest 1.x. The engine needs only
-the General registry; ModelingToolkit, OrdinaryDiffEq and
+the General registry; ModelingToolkit, SciMLBase and
 SymbolicIndexingInterface are weak dependencies used by
 `ext/DyadAgentsMTKExt.jl` alone, and the test suite does not load them.
 
@@ -31,7 +31,7 @@ SymbolicIndexingInterface are weak dependencies used by
 | `replanning.jl` | plan strategies (`BestScore`, `ChangeExpBeta`, `ReRoute`, `TimeAllocationMutator`, `SubtourModeChoice`, …), `replan!`, `iterate!`; see `docs/replanning.md` | done |
 | `output.jl` | `PositionSampler` (positions every n s for animation, bin fill), `read_positions`, `kpis` | done |
 | `toy.jl` | `bottleneck_network`, `chain_network`, `pigou_network`, `grid_network`, `add_trips!` | done |
-| `coupling.jl` | `couple!` generic function; methods in `ext/DyadAgentsMTKExt.jl` | planned (M3) |
+| `coupling.jl` | co-simulation: `CouplingSpec`, `Cosim`, `run_cosim!`, `CosimLog`, physics protocol, `MockPhysics`; `PresenceCounter`, `EventRate`, `IntervalSampler`, `ZoneCapacityRule`; `MTKPhysics` in `ext/DyadAgentsMTKExt.jl`; see `docs/coupling.md` | done |
 
 Files are included in the order of this table, so a file can use the
 types of every file above it.

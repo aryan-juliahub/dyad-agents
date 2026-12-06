@@ -16,11 +16,11 @@ ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [weakdeps]
 ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
-OrdinaryDiffEq = "1dea7af3-3e70-54e6-95c3-0bf5283fa5ed"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 SymbolicIndexingInterface = "2efcf032-c050-4f8e-a9bb-153293bab1f5"
 
 [extensions]
-DyadAgentsMTKExt = ["ModelingToolkit", "OrdinaryDiffEq", "SymbolicIndexingInterface"]
+DyadAgentsMTKExt = ["ModelingToolkit", "SciMLBase", "SymbolicIndexingInterface"]
 
 [compat]
 CSV = "0.10, 1"
@@ -30,8 +30,8 @@ Dates = "1"
 Graphs = "1.9"
 JSON = "1"
 ModelingToolkit = "9, 10, 11"
-OrdinaryDiffEq = "6, 7"
 Random = "1"
+SciMLBase = "2, 3"
 StableRNGs = "1"
 SymbolicIndexingInterface = "0.3"
 Test = "1"
