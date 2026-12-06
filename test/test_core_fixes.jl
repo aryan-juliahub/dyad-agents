@@ -199,3 +199,14 @@ DyadAgents.on_idle(c::CfDispatch, sim, veh, t) = isempty(c.ready[veh]) ? Wait() 
     sim = QSim(cf_ring(), Population())
     @test_throws ArgumentError add_controller!(sim, CfDispatch{:later}())
 end
+
+@testset "core: services take zones typed as Zone" begin
+    rng = StableRNG(1)
+    net = cf_ring()
+    notzones = [(id = "z", population = 10, jobs = 10.0)]
+    @test_throws MethodError generate_freight_demand(notzones; rng)
+    @test_throws MethodError poisson_incidents(notzones; rng)
+    @test_throws MethodError synthetic_ride_requests(notzones, 1; rng, network = net)
+    z = [Zone("z"; population = 10_000, jobs = 5_000, workers = 0, home_links = [1, 2, 3])]
+    @test generate_freight_demand(z; rng) isa Vector{FreightDemand}
+end

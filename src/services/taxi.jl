@@ -33,7 +33,7 @@ zone ∝ (population + jobs) × exp(-beta × distance between zone centroids);
 links come from each zone's `leisure_links` pool by weight. Pairs closer
 than `min_distance_m` (straight line) are redrawn.
 """
-function synthetic_ride_requests(zones::AbstractVector, n::Integer; rng::AbstractRNG, network::Network,
+function synthetic_ride_requests(zones::AbstractVector{Zone}, n::Integer; rng::AbstractRNG, network::Network,
                                  profile = TAXI_HOURLY_PROFILE, t0::Real = 0.0, t1::Real = 86400.0,
                                  beta::Real = 1 / 3000, min_distance_m::Real = 500.0)
     net = network

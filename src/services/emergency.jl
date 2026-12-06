@@ -88,7 +88,7 @@ count is Poisson with mean `rate / 1000 × population × sample` times the
 share of the day's profile in the window; times follow the profile, places
 the zone's `home_links` by weight.
 """
-function poisson_incidents(zones::AbstractVector; config::IncidentConfig = IncidentConfig(), t0::Real = 0.0,
+function poisson_incidents(zones::AbstractVector{Zone}; config::IncidentConfig = IncidentConfig(), t0::Real = 0.0,
                            t1::Real = 86400.0, rng::AbstractRNG)
     c = config
     a, b = Float64(t0), Float64(t1)

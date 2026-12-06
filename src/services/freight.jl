@@ -104,7 +104,7 @@ Poisson with mean `b2c_per_resident × population × sample`. Receivers are
 drawn from the zone's link pools by weight (see
 [`FreightDemandConfig`](@ref)).
 """
-function generate_freight_demand(zones::AbstractVector; config::FreightDemandConfig = FreightDemandConfig(),
+function generate_freight_demand(zones::AbstractVector{Zone}; config::FreightDemandConfig = FreightDemandConfig(),
                                  rng::AbstractRNG)
     c = config
     out = FreightDemand[]
