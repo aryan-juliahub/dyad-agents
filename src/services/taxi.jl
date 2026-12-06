@@ -161,6 +161,7 @@ mutable struct TaxiFleet <: VehicleController
     next_rebalance::Float64
     stand_target::Vector{Int32}
     t_start::Float64
+    fallback::Vector{Tuple{Float64,Int32}}
 end
 
 function TaxiFleet(net::Network, requests::AbstractVector{RideRequest}; dispatcher::Symbol = :nearest_idle,
@@ -177,7 +178,7 @@ function TaxiFleet(net::Network, requests::AbstractVector{RideRequest}; dispatch
                      Float64(board_s), Float64(alight_s), travel_times, mode, ETATree(net; mode), Int32[],
                      Dict{Int32,Int}(), Symbol[], Int[], Float64[], Float64[], Float64[], Float64[], Float64[],
                      rebalance, Vector{Int32}(stands), Vector{Float64}(stand_weights), Float64(rebalance_interval),
-                     Float64(rebalance_min_idle), -Inf, Int32[], NaN)
+                     Float64(rebalance_min_idle), -Inf, Int32[], NaN, Tuple{Float64,Int32}[])
 end
 
 wants_tick(::TaxiFleet) = true
@@ -225,14 +226,20 @@ _free(f::TaxiFleet, k) = f.vstatus[k] === :idle || f.vstatus[k] === :rebalancing
 
 function tick!(f::TaxiFleet, sim, t)
     while f.next <= length(f.requests) && f.requests[f.next].time <= t + 1e-9
-        f.rides[f.next].status = :open
-        push!(f.open, f.next)
+        if f.rides[f.next].status === :future
+            f.rides[f.next].status = :open
+            push!(f.open, f.next)
+        end
         f.next += 1
+    end
+    while !isempty(f.fallback) && f.fallback[1][1] <= t + 1e-9
+        resume_plan!(sim, popfirst!(f.fallback)[2], t)
     end
     filter!(f.open) do r
         t - f.requests[r].time > f.max_wait + 1e-9 || return true
         f.rides[r].status = :rejected
         emit!(sim, ControllerEvent(t, 0, :ride_rejected, (request = Int(f.requests[r].id),)))
+        f.requests[r].person > 0 && _fallback!(f, sim, f.requests[r], t)
         return false
     end
     f.dispatcher === :batch ? _dispatch_batch!(f, sim, t) : _dispatch_nearest!(f, sim, t)
@@ -296,7 +303,7 @@ function _dispatch_batch!(f::TaxiFleet, sim, t)
     return nothing
 end
 
-function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t)
+function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t; wake::Bool = true)
     v = f.vehicles[k]
     st = f.rides[r]
     st.status, st.vehicle, st.assigned, st.eta = :assigned, v, t, e
@@ -307,7 +314,7 @@ function _assign!(f::TaxiFleet, sim, k::Int, r::Int, e::Float64, t)
     emit!(sim, ControllerEvent(t, v, :ride_assigned, (request = Int(f.requests[r].id), eta = e)))
     if was === :rebalancing && vehicle_state(sim, v) === :driving
         reroute!(sim, v, f.requests[r].from)
-    else
+    elseif wake
         poke!(sim, v)
     end
     return nothing
@@ -318,7 +325,7 @@ function on_idle(f::TaxiFleet, sim, v, t)
     s = f.vstatus[k]
     if s === :idle && !isempty(f.open)
         r = popfirst!(f.open)
-        _assign!(f, sim, k, r, NaN, t)
+        _assign!(f, sim, k, r, NaN, t; wake = false)
         s = :to_pickup
     end
     s === :to_pickup && return DriveTo(f.requests[f.vjob[k]].from)
@@ -361,6 +368,7 @@ function on_stop_end(f::TaxiFleet, sim, v, tag, t)
         f.rides[r].status = :served
         f.rides[r].dropoff = t
         emit!(sim, ControllerEvent(t, v, :ride_dropoff, (request = Int(f.requests[r].id),)))
+        f.requests[r].person > 0 && resume_plan!(sim, f.requests[r].person, t)
         f.vstatus[k] = :idle
         f.vjob[k] = 0
         f.busy_s[k] += t - f.busy_since[k]
@@ -435,6 +443,38 @@ function taxi_kpis(f::TaxiFleet; until::Real)
             vehicle_km = km, empty_km_share = km == 0 ? NaN : sum(f.km_empty) / km,
             occupancy = km == 0 ? NaN : sum(f.km_loaded) / km,
             utilisation = horizon <= 0 ? NaN : busy / horizon)
+end
+
+"""
+    connect_persons!(sim, fleet; mode = :taxi) -> fleet
+
+Make `fleet` serve the persons' legs of the teleported `mode`: at each such
+departure a [`RideRequest`](@ref) is queued for the next dispatch, and the
+person continues the plan when the car drops them off. A person whose
+request is rejected travels on as if teleported, arriving after the beeline
+time from the rejection.
+"""
+function connect_persons!(sim::QSim, f::TaxiFleet; mode::Symbol = :taxi)
+    set_departure_handler!(sim, mode, f)
+    return f
+end
+
+function handle_departure!(f::TaxiFleet, sim::QSim, p, leg_index, t)
+    els = selected_plan(sim.population.persons[p]).elements
+    from, to = els[leg_index-1]::Activity, els[leg_index+1]::Activity
+    push!(f.requests, RideRequest(length(f.requests) + 1, t, from.link, to.link; person = p))
+    push!(f.rides, _RideState(:open, 0, NaN, NaN, NaN, NaN))
+    push!(f.open, length(f.requests))
+    return nothing
+end
+
+function _fallback!(f::TaxiFleet, sim, r::RideRequest, t)
+    plan = selected_plan(sim.population.persons[r.person])
+    i = sim.agents[r.person].elem
+    dt = _teleport_time(sim, plan.elements[i], plan.elements[i-1], plan.elements[i+1])
+    k = searchsortedlast(f.fallback, (t + dt, r.person))
+    insert!(f.fallback, k + 1, (t + dt, r.person))
+    return nothing
 end
 
 "Status of each request of `fleet` (in `fleet.requests` order, sorted by time): `:future`, `:open`, `:assigned`, `:onboard`, `:served` or `:rejected`."

@@ -236,17 +236,19 @@ end
         net = svc_grid()
         reqs = [RideRequest(1, 0.0, gl(net, "2_1", "3_1"), gl(net, "3_1", "4_1")),
                 RideRequest(2, 10.0, gl(net, "4_1", "4_2"), gl(net, "4_2", "4_3")),
-                RideRequest(3, 20.0, gl(net, "4_3", "4_4"), gl(net, "4_4", "4_5"))]
+                RideRequest(3, 20.0, gl(net, "4_3", "4_4"), gl(net, "4_4", "4_5")),
+                RideRequest(4, 1000.0, gl(net, "4_5", "3_5"), gl(net, "3_5", "2_5"))]
         sim = QSim(net, Population())
         log = subscribe!(sim.bus, EventLog())
         fleet = TaxiFleet(net, reqs; max_wait = 1000)
         add_taxis!(sim, fleet, [gl(net, "1_1", "2_1")])
         run!(sim; until = 2000)
         # r1: pickup 20, dropoff ends 160; r2 taken at 160, pickup 180, ends 320; r3 pickup 340.
+        # r4 finds the car idle and is dispatched at the 1020 s tick, 1 link away.
         @test [(e.data.request, e.time) for e in controller_events(log, :ride_pickup)] ==
-              [(1, 20.0), (2, 180.0), (3, 340.0)]
-        @test [e.data.wait for e in controller_events(log, :ride_pickup)] == [20.0, 170.0, 320.0]
-        @test [e.time for e in controller_events(log, :ride_assigned)] == [0.0, 160.0, 320.0]
+              [(1, 20.0), (2, 180.0), (3, 340.0), (4, 1040.0)]
+        @test [e.data.wait for e in controller_events(log, :ride_pickup)] == [20.0, 170.0, 320.0, 40.0]
+        @test [e.time for e in controller_events(log, :ride_assigned)] == [0.0, 160.0, 320.0, 1020.0]
         # With max_wait 250 s, r3 (unassigned at the 300 s tick: 280 s old) is rejected.
         sim = QSim(net, Population())
         log = subscribe!(sim.bus, EventLog())
@@ -254,7 +256,7 @@ end
         add_taxis!(sim, fleet, [gl(net, "1_1", "2_1")])
         run!(sim; until = 2000)
         @test [(e.data.request, e.time) for e in controller_events(log, :ride_rejected)] == [(3, 300.0)]
-        @test ride_status(fleet) == [:served, :served, :rejected]
+        @test ride_status(fleet) == [:served, :served, :rejected, :served]
     end
 
     @testset "batch assignment takes the smallest ETA first" begin
@@ -305,6 +307,36 @@ end
         reb = controller_events(log, :rebalance)
         @test length(reb) == 1 && reb[1].time == 600.0 && reb[1].data.to == stands[2]
         @test count(v -> vehicle_link(sim, v) == stands[2], vs) == 1
+    end
+
+    @testset "persons' taxi legs through the departure hook" begin
+        net = svc_grid()
+        L1, L2 = gl(net, "2_1", "3_1"), gl(net, "3_1", "4_1")
+        mkpop() = (pop = Population();
+                   add_person!(pop, "a"; plans = [Plan([Activity(:home, L1; end_time = 30), Leg(:taxi),
+                                                        Activity(:work, L2; end_time = 1000), Leg(:walk),
+                                                        Activity(:home, L1)])]); pop)
+        # Departs at 30 (after that tick), dispatched at 60, 1 link to the pickup (80, wait 50),
+        # board until 140, 1 link (160), alight until 220: the person starts work at 220.
+        sim = QSim(net, mkpop())
+        log = subscribe!(sim.bus, EventLog())
+        fleet = connect_persons!(sim, TaxiFleet(net, RideRequest[]))
+        add_taxis!(sim, fleet, [gl(net, "1_1", "2_1")])
+        run!(sim; until = 3000)
+        @test [e.time for e in log.events if e isa ActivityStart && e.acttype === :work] == [220.0]
+        @test only(controller_events(log, :ride_pickup)).data.wait == 50.0
+        @test only(fleet.requests).person == 1 && ride_status(fleet) == [:served]
+        @test agent_state(sim, 1) == DONE
+        # No car: rejected at the 120 s tick (90 s > max_wait 60), then teleported:
+        # 200 m beeline × 1.3 / 4 m/s = 65 s, due at 185 and resumed at the 210 s tick.
+        sim = QSim(net, mkpop())
+        log = subscribe!(sim.bus, EventLog())
+        fleet = connect_persons!(sim, TaxiFleet(net, RideRequest[]; max_wait = 60))
+        add_controller!(sim, fleet)
+        run!(sim; until = 3000)
+        @test [e.time for e in controller_events(log, :ride_rejected)] == [120.0]
+        @test [e.time for e in log.events if e isa ActivityStart && e.acttype === :work] == [210.0]
+        @test agent_state(sim, 1) == DONE
     end
 
     @testset "requests from persons' plans" begin
