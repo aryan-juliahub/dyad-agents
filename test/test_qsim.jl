@@ -65,7 +65,7 @@ end
     @test link_storage(sim, down) == 5.0
     maxocc = 0.0
     held_upstream = false
-    while !is_finished(sim)
+    while !is_finished(sim) && sim_time(sim) < 30 * 3600
         step!(sim, TICK)
         maxocc = max(maxocc, link_occupancy(sim, down))
         t = sim_time(sim)
@@ -101,7 +101,7 @@ end
         sim = QSim(net, pop; config = SimConfig(; stuck_time = 10.0, remove_stuck = remove))
         trips = subscribe!(sim.bus, TripCounter())
         maxocc = 0.0
-        while !is_finished(sim)
+        while !is_finished(sim) && sim_time(sim) < 30 * 3600
             step!(sim, TICK)
             maxocc = max(maxocc, link_occupancy(sim, down))
         end
