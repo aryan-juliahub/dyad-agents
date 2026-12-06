@@ -8,4 +8,5 @@ using Test
     include("test_network.jl")
     include("test_population.jl")
     include("test_events.jl")
+    include("test_qsim.jl")
 end

@@ -1,1 +1,417 @@
-# placeholder: implemented in a later commit
+export SimConfig, QSim, run!, step!, sim_time, is_finished
+export agents_en_route, link_vehicle_count, link_occupancy, link_storage, set_link_capacity!
+export agent_state, AT_ACTIVITY, DRIVING, TELEPORTING, DONE, ABORTED
+
+"""
+    SimConfig(; kwargs...)
+
+Settings of a [`QSim`](@ref) run. All times in seconds since midnight.
+
+- `start_time = 0.0`, `end_time = 30 * 3600.0`: simulated window
+- `tick = 1.0`: time step of the queue model
+- `flow_capacity_factor = 1.0`, `storage_capacity_factor = 1.0`: scale link
+  capacities for a population sample (use the sample fraction for both)
+- `stuck_time = 10.0`: how long the head of a link may wait for space
+  downstream before it is forced on (`remove_stuck = false`, MATSim's
+  default) or removed from the simulation with a [`PersonStuck`](@ref) event
+  (`remove_stuck = true`). `Inf` disables it.
+- `cell_size = 7.5`: metres of jam per PCE, for storage capacity
+- `network_modes = [:car]`: modes driven through link queues; other modes
+  are teleported
+- `teleport_speed`: mode → m/s for teleported legs without a finite
+  `travel_time`; `default_teleport_speed` for unlisted modes
+- `beeline_factor = 1.3`: detour factor on the straight-line distance of a
+  teleported leg
+"""
+Base.@kwdef struct SimConfig
+    start_time::Float64 = 0.0
+    end_time::Float64 = 30 * 3600.0
+    tick::Float64 = 1.0
+    flow_capacity_factor::Float64 = 1.0
+    storage_capacity_factor::Float64 = 1.0
+    stuck_time::Float64 = 10.0
+    remove_stuck::Bool = false
+    cell_size::Float64 = DEFAULT_CELL_SIZE
+    network_modes::Vector{Symbol} = [:car]
+    teleport_speed::Dict{Symbol,Float64} = Dict(:walk => 1.34, :bike => 4.17, :pt => 6.94)
+    default_teleport_speed::Float64 = 4.0
+    beeline_factor::Float64 = 1.3
+end
+
+"Agent states reported by [`agent_state`](@ref)."
+const AT_ACTIVITY = 0x00
+const DRIVING = 0x01
+const TELEPORTING = 0x02
+const DONE = 0x03
+const ABORTED = 0x04
+
+mutable struct Agent
+    elem::Int32
+    state::UInt8
+    own_vehicle::Int32
+end
+
+mutable struct SimVehicle
+    driver::Int32
+    route::Vector{Int32}
+    pos::Int32
+    exit_time::Float64
+    pce::Float64
+    max_speed::Float64
+    mode::Symbol
+end
+
+# A link is a FIFO `lane` of vehicles that entered it, plus `waiting`
+# vehicles that departed from it and sit at its downstream end. Both drain
+# through the link's outflow slot; only `lane` vehicles use storage.
+mutable struct LinkQueue
+    lane::Deque{Int32}
+    waiting::Deque{Int32}
+    used::Float64
+    storage::Float64
+    headway::Float64
+    next_slot::Float64
+    blocked_since::Float64
+    length_m::Float64
+    freespeed::Float64
+end
+
+function LinkQueue(l::Link, cfg::SimConfig)
+    storage = max(storage_capacity(l; cell_size = cfg.cell_size) * cfg.storage_capacity_factor, 1.0)
+    return LinkQueue(Deque{Int32}(), Deque{Int32}(), 0.0, storage, _headway(l.capacity_vph, cfg),
+                     -Inf, NaN, l.length_m, l.freespeed_mps)
+end
+
+_headway(capacity_vph, cfg) = 3600.0 / (capacity_vph * cfg.flow_capacity_factor)
+
+"""
+    QSim(network, population; config = SimConfig(), rng = StableRNG(0), bus = EventBus())
+
+A MATSim-style queue simulation of the selected plans of `population` on
+`network`. Subscribe handlers to `sim.bus` (or pass a prepared `bus`), then
+call [`run!`](@ref) or [`step!`](@ref).
+
+Model, per tick of `config.tick` seconds at time `t`:
+
+1. Agents whose activity ends (or whose teleported leg arrives) at or before
+   `t` act: end activity → depart. Network-mode legs place the vehicle at the
+   end of `route[1]`; other legs are teleported.
+2. Links with vehicles are processed in an order shuffled by `rng`. A
+   link's front vehicle may leave when its free-flow exit time has passed
+   (lane vehicles; departing vehicles wait behind them), the link's outflow
+   capacity allows it (one PCE every `3600 / capacity_vph` s, carried over
+   between ticks), and the next link has free storage (`used < storage`).
+   Otherwise the link blocks (spillback). A vehicle reaching the end of its
+   last route link arrives without using outflow capacity.
+
+Every link takes at least one tick to cross. Vehicle ids in events are
+`population.vehicles` ids; persons without a vehicle for a network mode get
+a private [`DEFAULT_CAR`](@ref) numbered after them.
+"""
+mutable struct QSim{R<:AbstractRNG}
+    network::Network
+    population::Population
+    config::SimConfig
+    bus::EventBus
+    rng::R
+    ticks::Int64
+    queues::Vector{LinkQueue}
+    vehicles::Vector{SimVehicle}
+    agents::Vector{Agent}
+    agenda::BinaryMinHeap{Tuple{Float64,Int64,Int32}}
+    seq::Int64
+    active::Vector{Int32}
+    is_active::BitVector
+    work::Vector{Int32}
+    n_on_network::Int
+    n_teleporting::Int
+end
+
+function QSim(net::Network, pop::Population; config::SimConfig = SimConfig(),
+              rng::AbstractRNG = StableRNG(0), bus::EventBus = EventBus())
+    config.tick > 0 || throw(ArgumentError("tick must be > 0"))
+    config.flow_capacity_factor > 0 && config.storage_capacity_factor > 0 ||
+        throw(ArgumentError("capacity factors must be > 0"))
+    queues = [LinkQueue(l, config) for l in net.links]
+    vehicles = [SimVehicle(0, Int32[], 0, 0.0, pce(v), max_speed(v), v.type.id) for v in pop.vehicles]
+    sim = QSim(net, pop, config, bus, rng, Int64(0), queues, vehicles, Agent[],
+               BinaryMinHeap{Tuple{Float64,Int64,Int32}}(), Int64(0), Int32[],
+               falses(num_links(net)), Int32[], 0, 0)
+    for p in pop.persons
+        agent = Agent(1, DONE, 0)
+        push!(sim.agents, agent)
+        isempty(p.plans) && continue
+        plan = selected_plan(p)
+        validate_plan(plan, net; network_modes = config.network_modes)
+        for (i, e) in enumerate(plan.elements)
+            (e isa Leg && e.mode in config.network_modes) || continue
+            isempty(e.route) && throw(ArgumentError(
+                "person $(p.name), element $i: $(e.mode) leg has no route; route the population first"))
+            if !haskey(p.vehicles, e.mode) && agent.own_vehicle == 0
+                push!(vehicles, SimVehicle(0, Int32[], 0, 0.0, DEFAULT_CAR.pce, DEFAULT_CAR.max_speed_mps, :car))
+                agent.own_vehicle = length(vehicles)
+            end
+        end
+        length(plan.elements) == 1 && continue
+        agent.state = AT_ACTIVITY
+        _schedule_activity_end!(sim, p.id, plan.elements[1], config.start_time)
+    end
+    return sim
+end
+
+Base.show(io::IO, sim::QSim) = print(io, "QSim(t = ", sim_time(sim), " s, ", length(sim.agents), " agents, ",
+                                     sim.n_on_network, " vehicles on network)")
+
+"Current simulation time in seconds since midnight (the next tick to run)."
+sim_time(sim::QSim) = sim.config.start_time + sim.ticks * sim.config.tick
+
+"Agents currently travelling: vehicles on the network plus teleporting agents."
+agents_en_route(sim::QSim) = sim.n_on_network + sim.n_teleporting
+
+"Number of vehicles on `link`, including vehicles waiting to depart from it."
+link_vehicle_count(sim::QSim, link::Integer) = (q = sim.queues[link]; length(q.lane) + length(q.waiting))
+
+"PCE currently using the storage of `link` (departing vehicles don't)."
+link_occupancy(sim::QSim, link::Integer) = sim.queues[link].used
+
+"Effective storage capacity of `link` in PCE, after the storage factor."
+link_storage(sim::QSim, link::Integer) = sim.queues[link].storage
+
+"State of a person: `AT_ACTIVITY`, `DRIVING`, `TELEPORTING`, `DONE` (last activity) or `ABORTED`."
+agent_state(sim::QSim, person::Integer) = sim.agents[person].state
+
+"`true` when nobody is travelling and no further activity end is scheduled."
+is_finished(sim::QSim) = agents_en_route(sim) == 0 && isempty(sim.agenda)
+
+"""
+    set_link_capacity!(sim, link, capacity_vph)
+
+Change a link's outflow capacity during a run (e.g. a traffic-light failure
+from the coupled model). The flow capacity factor still applies.
+"""
+set_link_capacity!(sim::QSim, link::Integer, capacity_vph::Real) =
+    (sim.queues[link].headway = _headway(capacity_vph, sim.config); nothing)
+
+"""
+    step!(sim, Δt) -> sim
+
+Advance the simulation by `Δt` seconds (rounded up to whole ticks). Spans
+with no vehicle on the network skip ahead to the next scheduled activity end.
+"""
+function step!(sim::QSim, Δt::Real)
+    cfg = sim.config
+    target = sim.ticks + ceil(Int64, Δt / cfg.tick - 1e-9)
+    while sim.ticks < target
+        if isempty(sim.active)
+            if isempty(sim.agenda)
+                sim.ticks = target
+                break
+            end
+            next = ceil(Int64, (first(sim.agenda)[1] - cfg.start_time) / cfg.tick - 1e-9)
+            if next > sim.ticks
+                sim.ticks = min(next, target)
+                continue
+            end
+        end
+        _tick!(sim)
+        sim.ticks += 1
+    end
+    return sim
+end
+
+"""
+    run!(sim; until = sim.config.end_time) -> sim
+
+Run until simulated time `until`.
+"""
+run!(sim::QSim; until::Real = sim.config.end_time) = step!(sim, until - sim_time(sim))
+
+function _tick!(sim::QSim)
+    t = sim_time(sim)
+    agenda = sim.agenda
+    while !isempty(agenda) && first(agenda)[1] <= t + 1e-9
+        _, _, p = pop!(agenda)
+        _wake!(sim, p, t)
+    end
+    work = sim.work
+    resize!(work, length(sim.active))
+    copyto!(work, sim.active)
+    shuffle!(sim.rng, work)
+    for l in work
+        _move_link!(sim, l, t)
+    end
+    filter!(sim.active) do l
+        q = sim.queues[l]
+        keep = !(isempty(q.lane) && isempty(q.waiting))
+        sim.is_active[l] = keep
+        keep
+    end
+    return nothing
+end
+
+@inline function _activate!(sim::QSim, l::Int32)
+    if !sim.is_active[l]
+        sim.is_active[l] = true
+        push!(sim.active, l)
+    end
+    return nothing
+end
+
+function _activity_end_time(a::Activity, start::Float64)
+    t = min(isnan(a.end_time) ? Inf : a.end_time, isnan(a.max_duration) ? Inf : start + a.max_duration)
+    return t
+end
+
+function _schedule!(sim::QSim, t::Float64, person::Int32)
+    sim.seq += 1
+    push!(sim.agenda, (t, sim.seq, person))
+    return nothing
+end
+
+function _schedule_activity_end!(sim::QSim, person::Int32, a::Activity, start::Float64)
+    t = _activity_end_time(a, start)
+    isfinite(t) && _schedule!(sim, max(t, start), person)
+    return nothing
+end
+
+function _wake!(sim::QSim, p::Int32, t::Float64)
+    agent = sim.agents[p]
+    plan = selected_plan(sim.population.persons[p])
+    if agent.state == AT_ACTIVITY
+        act = plan.elements[agent.elem]::Activity
+        emit!(sim.bus, ActivityEnd(t, p, act.link, act.type))
+        agent.elem += 1
+        _depart!(sim, p, agent, plan, t)
+    elseif agent.state == TELEPORTING
+        sim.n_teleporting -= 1
+        _arrive!(sim, p, agent, plan, t)
+    end
+    return nothing
+end
+
+function _activity_xy(net::Network, a::Activity)
+    (isfinite(a.x) && isfinite(a.y)) && return (a.x, a.y)
+    l = net.links[a.link]
+    f, g = net.nodes[l.from], net.nodes[l.to]
+    return ((f.x + g.x) / 2, (f.y + g.y) / 2)
+end
+
+function _teleport_time(sim::QSim, leg::Leg, from::Activity, to::Activity)
+    isfinite(leg.travel_time) && return leg.travel_time
+    cfg = sim.config
+    (x1, y1) = _activity_xy(sim.network, from)
+    (x2, y2) = _activity_xy(sim.network, to)
+    speed = get(cfg.teleport_speed, leg.mode, cfg.default_teleport_speed)
+    return hypot(x2 - x1, y2 - y1) * cfg.beeline_factor / speed
+end
+
+function _depart!(sim::QSim, p::Int32, agent::Agent, plan::Plan, t::Float64)
+    leg = plan.elements[agent.elem]::Leg
+    from = plan.elements[agent.elem-1]::Activity
+    emit!(sim.bus, PersonDeparture(t, p, from.link, leg.mode))
+    if !(leg.mode in sim.config.network_modes)
+        agent.state = TELEPORTING
+        sim.n_teleporting += 1
+        _schedule!(sim, t + _teleport_time(sim, leg, from, plan.elements[agent.elem+1]::Activity), p)
+        return nothing
+    end
+    v = Int32(get(sim.population.persons[p].vehicles, leg.mode, agent.own_vehicle))
+    veh = sim.vehicles[v]
+    veh.driver == 0 || error("vehicle $v is already on the network (person $p, t = $t)")
+    route = leg.route
+    emit!(sim.bus, PersonEntersVehicle(t, p, v))
+    emit!(sim.bus, VehicleEntersTraffic(t, p, v, route[1], leg.mode))
+    agent.state = DRIVING
+    veh.driver = p
+    veh.route = route
+    veh.pos = 1
+    veh.exit_time = t
+    veh.mode = leg.mode
+    sim.n_on_network += 1
+    if length(route) == 1
+        _finish_drive!(sim, v, route[1], t)
+    else
+        push!(sim.queues[route[1]].waiting, v)
+        _activate!(sim, route[1])
+    end
+    return nothing
+end
+
+function _finish_drive!(sim::QSim, v::Int32, l::Int32, t::Float64)
+    veh = sim.vehicles[v]
+    p = veh.driver
+    emit!(sim.bus, VehicleLeavesTraffic(t, p, v, l, veh.mode))
+    emit!(sim.bus, PersonLeavesVehicle(t, p, v))
+    veh.driver = 0
+    sim.n_on_network -= 1
+    _arrive!(sim, p, sim.agents[p], selected_plan(sim.population.persons[p]), t)
+    return nothing
+end
+
+function _arrive!(sim::QSim, p::Int32, agent::Agent, plan::Plan, t::Float64)
+    leg = plan.elements[agent.elem]::Leg
+    agent.elem += 1
+    act = plan.elements[agent.elem]::Activity
+    emit!(sim.bus, PersonArrival(t, p, act.link, leg.mode))
+    emit!(sim.bus, ActivityStart(t, p, act.link, act.type))
+    if agent.elem == length(plan.elements)
+        agent.state = DONE
+    else
+        agent.state = AT_ACTIVITY
+        _schedule_activity_end!(sim, p, act, t)
+    end
+    return nothing
+end
+
+function _move_link!(sim::QSim, l::Int32, t::Float64)
+    q = sim.queues[l]
+    cfg = sim.config
+    tick = cfg.tick
+    while true
+        if !isempty(q.lane) && sim.vehicles[first(q.lane)].exit_time <= t + 1e-9
+            v = first(q.lane)
+            veh = sim.vehicles[v]
+            if veh.pos == length(veh.route)
+                popfirst!(q.lane)
+                q.used -= veh.pce
+                _finish_drive!(sim, v, l, t)
+                continue
+            end
+            from_lane = true
+        elseif !isempty(q.waiting)
+            v = first(q.waiting)
+            veh = sim.vehicles[v]
+            from_lane = false
+        else
+            break
+        end
+        q.next_slot < t + tick - 1e-9 || break
+        nl = veh.route[veh.pos+1]
+        nq = sim.queues[nl]
+        if nq.used >= nq.storage - 1e-9
+            isnan(q.blocked_since) && (q.blocked_since = t)
+            t - q.blocked_since >= cfg.stuck_time || break
+            if cfg.remove_stuck
+                from_lane ? (popfirst!(q.lane); q.used -= veh.pce) : popfirst!(q.waiting)
+                q.blocked_since = NaN
+                p = veh.driver
+                emit!(sim.bus, PersonStuck(t, p, l, veh.mode))
+                veh.driver = 0
+                sim.agents[p].state = ABORTED
+                sim.n_on_network -= 1
+                continue
+            end
+        end
+        from_lane ? (popfirst!(q.lane); q.used -= veh.pce) : popfirst!(q.waiting)
+        q.next_slot = max(q.next_slot, t) + veh.pce * q.headway
+        q.blocked_since = NaN
+        emit!(sim.bus, LinkLeave(t, v, l))
+        veh.pos += 1
+        emit!(sim.bus, LinkEnter(t, v, nl))
+        push!(nq.lane, v)
+        nq.used += veh.pce
+        veh.exit_time = t + max(tick, nq.length_m / min(nq.freespeed, veh.max_speed))
+        _activate!(sim, nl)
+    end
+    return nothing
+end
