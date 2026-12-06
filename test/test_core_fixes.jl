@@ -131,3 +131,8 @@ cf_leave_times(log, link) = [e.time for e in log.events if e isa LinkLeave && e.
         @test link_capacity(sim, b) ≈ 1800 * 0.4
     end
 end
+
+@testset "core: one-to-all search lives with the router" begin
+    @test endswith(string(first(functionloc(eta_to!, (ETATree, Int, Float64)))), "routing.jl")
+    @test endswith(string(first(functionloc(eta, (ETATree, Int)))), "routing.jl")
+end
