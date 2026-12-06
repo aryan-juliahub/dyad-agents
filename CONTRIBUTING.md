@@ -29,7 +29,7 @@ SymbolicIndexingInterface are weak dependencies used by
 | `services.jl`, `services/` | freight (`FreightFleet`, VRPTW), taxi and ride-hailing (`TaxiFleet`), emergency (`EmergencyService`), shared helpers in `services/common.jl`; see `docs/services.md` | done |
 | `scoring.jl` | MATSim Charypar–Nagel scoring: `ScoringParams`, `ScoringFunction`, `score!`, `person_score` | done |
 | `replanning.jl` | plan strategies (`BestScore`, `ChangeExpBeta`, `ReRoute`, `TimeAllocationMutator`, `SubtourModeChoice`, …), `replan!`, `iterate!`; see `docs/replanning.md` | done |
-| `output.jl` | `kpis`, `PositionSampler` | stub (M1/M4) |
+| `output.jl` | `PositionSampler` (positions every n s for animation, bin fill), `read_positions`, `kpis` | done |
 | `toy.jl` | `bottleneck_network`, `chain_network`, `pigou_network`, `grid_network`, `add_trips!` | done |
 | `coupling.jl` | `couple!` generic function; methods in `ext/DyadAgentsMTKExt.jl` | planned (M3) |
 
