@@ -1,6 +1,9 @@
 using DyadAgents
+using DyadAgents: parse_matsim_time
+using Graphs
+using StableRNGs
 using Test
 
 @testset "DyadAgents" begin
-    @test isdefined(DyadAgents, :couple!)
+    include("test_network.jl")
 end

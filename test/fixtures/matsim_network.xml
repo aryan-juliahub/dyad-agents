@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE network SYSTEM "http://www.matsim.org/files/dtd/network_v2.dtd">
+<network name="tiny test network">
+  <!-- three nodes in a triangle, capacities per 12 h -->
+  <nodes>
+    <node id="1" x="0.0" y="0.0" />
+    <node id="2" x="1000.0" y="0.0" />
+    <node id='3' x="500" y="866.0"/>
+  </nodes>
+  <links capperiod="12:00:00" effectivecellsize="7.5" effectivelanewidth="3.75">
+    <link id="1_2" from="1" to="2" length="1000.0" freespeed="13.89" capacity="43200.0" permlanes="2.0" oneway="1" modes="car,pt">
+      <attributes>
+        <attribute name="type" class="java.lang.String">primary</attribute>
+      </attributes>
+    </link>
+    <link id="2_3" from="2" to="3" length="1000.0" freespeed="8.33" capacity="7200" permlanes="1" oneway="1" modes="car" />
+    <link id="3_1" from="3" to="1" length="1000.0" freespeed="8.33" capacity="7200" permlanes="1" oneway="1" modes="train" />
+    <link id="x" from="3" to="2" length="1000.0" freespeed="8.33" capacity="7200" permlanes="1" oneway="1" modes="hovercraft" />
+  </links>
+</network>
