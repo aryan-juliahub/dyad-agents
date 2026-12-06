@@ -2,3 +2,4 @@ gtfs/
 build/raw/
 build/work/
 __pycache__/
+output/
