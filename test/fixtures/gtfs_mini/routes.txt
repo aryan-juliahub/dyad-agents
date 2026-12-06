@@ -1,0 +1,3 @@
+﻿route_id,agency_id,route_short_name,route_long_name,route_type,route_color
+R1,ag,701,"Cais, via Centro",3,FFCC00
+M1,ag,Azul,Linha Azul,1,4E84C4

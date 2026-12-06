@@ -1,0 +1,7 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+S1,West,38.70010,-9.20000,0,
+S2,"Praça, Central",38.70012,-9.19800,0,
+S3,East,38.70005,-9.19410,0,
+P1,Rail West,38.71010,-9.20000,0,
+P2,Rail Middle,38.70970,-9.19500,0,
+P3,Rail East,38.71010,-9.19000,0,
