@@ -52,7 +52,7 @@ end
     @test s.truck_hours ≈ 780 / 3600
     @test s.bins_serviced == 4 && s.mean_fill_at_service ≈ 0.5
     @test s.kg_delivered == 200 && s.co2_kg ≈ 3.0 * 1.3
-    @test sys.trucks[1].doing == :parked && vehicle_state(sim, sys.trucks[1].vehicle) == :idle
+    @test sys.trucks[1].doing == :parked && vehicle_state(sim, sys.trucks[1].vehicle) == :parked
     ps = parish_summary(stats, 6000)
     @test [p.parish for p in ps] == ["even", "odd"] && all(p -> p.services == 2 && p.kg_collected == 100, ps)
 end
@@ -94,7 +94,7 @@ end
     end
     gen = PresenceGeneration(net, pop; rate = 0.0, scale = 25.0)
     calibrate!(gen, 40 * 25 * 1.2; person_seconds = Dict(:home => 40 * 15 * 3600.0, :work => 40 * 8 * 3600.0))
-    bins = [Bin("b$i", l; capacity_kg = 30.0, sensor = BinSensor(; period = 300.0, offset = 7.0 * i))
+    bins = [Bin("b$i", l; capacity_kg = 30.0, fill = 2.0 * (i % 5), sensor = BinSensor(; period = 300.0, offset = 7.0 * i))
             for (i, l) in enumerate(1:3:nl)]
     trucks = [Truck("t$i"; depot = 1, unload = nl, capacity_kg = 150.0, unload_s = 120.0,
                     shifts = [(8 * 3600.0, 12 * 3600.0), (20 * 3600.0, 23 * 3600.0)]) for i in 1:2]
@@ -106,12 +106,13 @@ end
     run!(sim; until = 30 * 3600)
     @test length(stats.series) == 30 * 4             # samples at 0, 900, …, up to the last tick before 30 h
     @test all(stats.series) do r
-        isapprox(r.generated, r.in_bins + r.overflowed + r.in_trucks + r.delivered; atol = 1e-6)
+        isapprox(r.initial + r.generated, r.in_bins + r.overflowed + r.in_trucks + r.delivered; atol = 1e-6)
     end
     s = waste_summary(stats, 30 * 3600)
     @test s.kg_delivered > 0 && s.overflow_kg > 0 && s.bins_serviced > 0   # every stock is exercised
     @test s.kg_collected ≈ s.kg_delivered + s.kg_in_trucks
     @test sum(p.kg_received for p in parish_summary(stats, 30 * 3600)) ≈ s.kg_generated
+    @test stats.series[1].initial == sum(2.0 * (i % 5) for i in eachindex(bins)) > 0
 end
 
 @testset "presence-driven generation matches kg per capita" begin
@@ -254,7 +255,7 @@ end
     @test [e.data.bins_left for e in wevents(log, :round_cut)] == [2, 2]
     @test all(e -> !e.data.late, wevents(log, :shift_end))
     @test all(e -> any(d -> 1200 + d <= e.time <= 1900 + d, (0, 86400)), em)
-    @test sys.trucks[1].doing == :parked && vehicle_state(sim, sys.trucks[1].vehicle) == :idle
+    @test sys.trucks[1].doing == :parked && vehicle_state(sim, sys.trucks[1].vehicle) == :parked
     # Night shift over midnight.
     tr = Truck("n"; depot = 1, unload = 1)
     @test DyadAgents._next_shift_start(tr, 0.0) == 21 * 3600

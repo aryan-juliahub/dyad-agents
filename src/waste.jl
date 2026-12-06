@@ -212,6 +212,8 @@ mutable struct Truck
     out::Bool
     out_since::Float64
     sector::Int
+    wait_since::Float64
+    flush::Bool
 end
 
 function Truck(name::AbstractString; depot::Integer, unload::Integer, fraction::Symbol = :mixed,
@@ -225,7 +227,7 @@ function Truck(name::AbstractString; depot::Integer, unload::Integer, fraction::
     all(((a, b),) -> b > a, sh) || throw(ArgumentError("truck $name: every shift must end after it starts"))
     return Truck(0, String(name), 0, vehicle_type, fraction, capacity_kg, Int32(depot), Int32(unload), service_s,
                  unload_s, unload_extra_m, sh, max_shift_s, full_fraction, 0.0, :parked, 0, Int32[], false, false,
-                 NaN, NaN, false, NaN, 0)
+                 NaN, NaN, false, NaN, 0, NaN, false)
 end
 
 """
@@ -765,6 +767,7 @@ end
 struct _Grid
     cell::Float64
     cells::Dict{Tuple{Int,Int},Vector{Int32}}
+    by_link::Dict{Int32,Vector{Int32}}
     imin::Int
     imax::Int
     jmin::Int
@@ -781,28 +784,39 @@ end
 """
     WasteSystem(network, bins, trucks; generation, strategy = FixedRounds(), sectors = nothing,
                 shares = Dict(:mixed => 1.0), k_nearest = 3, update_interval = 60,
-                sample_interval = 900, rng = StableRNG(0), mode = :car, plan_period = 86400)
+                sample_interval = 900, rng = StableRNG(0), mode = :car, plan_period = 86400,
+                plan_bucket = 3600, slack = 0, max_wait = 1800)
 
 Bins, trucks and the strategy that runs them, as one
 [`VehicleController`](@ref). Register it with [`add_waste_system!`](@ref).
 
 Every `update_interval` seconds the system takes the waste produced on
 each link ([`generate!`](@ref)), splits it by fraction (`shares`) and
-drops it into the least full of the `k_nearest` bins of that fraction
-(straight-line distance from the link midpoint); sensors report; shifts
+drops it into the least full of the bins of that fraction on that link
+and its `k_nearest` others (straight-line distance from the link
+midpoint); sensors report; shifts
 open and close; the strategy plans. Every `sample_interval` seconds it
 emits a `:waste_sample` [`ControllerEvent`](@ref) with the mass balance.
 
 `sectors` default to one per fraction (all its bins and trucks). Planning
 uses network travel times from `router(sim)` and `travel_times(sim)`,
-cached per time slot of the day (`plan_period`; 0 disables reuse).
+slowed to the trucks' speed cap and the simulation tick. The
+travel time matrices between a sector's bins are computed at first use in
+each `plan_bucket`-second slot of the `plan_period` (a day) and reused for
+the rest of that slot on every day. Trucks plan to be back at the depot
+`slack` seconds before their shift ends. Under a dispatch strategy, a
+partly loaded truck with no work waits up to `max_wait` seconds where it
+is, then returns to the depot with its load; it unloads when full or at
+the end of its shift, so it makes no half-empty trips to the plant.
 
 Events (`ControllerEvent` kinds, `data` fields): `:bin_emptied` (bin, kg,
 fill, partial), `:bin_overflow_start` (bin), `:bin_overflow_end` (bin,
 seconds), `:truck_full` (kg), `:truck_unload` (kg, extra_m),
 `:truck_out`, `:truck_in` (seconds), `:shift_start`, `:shift_end` (late),
-`:round_cut` (bins_left), `:waste_sample` (generated, in_bins,
-overflowed, in_trucks, delivered, overflowing, trucks_out).
+`:round_cut` (bins_left), `:waste_sample` (initial, generated, in_bins,
+overflowed, in_trucks, delivered, overflowing, trucks_out). Mass is
+conserved: `initial + generated = in_bins + overflowed + in_trucks +
+delivered`, where `initial` is what the bins held at construction.
 """
 mutable struct WasteSystem{G<:WasteGeneration,S<:WasteStrategy,R<:AbstractRNG} <: VehicleController
     network::Network
@@ -818,10 +832,14 @@ mutable struct WasteSystem{G<:WasteGeneration,S<:WasteStrategy,R<:AbstractRNG} <
     rng::R
     mode::Symbol
     plan_period::Float64
+    plan_bucket::Float64
+    slack::Float64
+    max_wait::Float64
     started::Bool
     t_last::Float64
     next_sample::Float64
     next_dispatch::Float64
+    initial::Float64
     generated::Float64
     delivered::Float64
     near::Dict{Symbol,Dict{Int32,Vector{Int32}}}
@@ -831,12 +849,14 @@ mutable struct WasteSystem{G<:WasteGeneration,S<:WasteStrategy,R<:AbstractRNG} <
     plans::Dict{Tuple{Int,Int},_Plan}
     to_link::Dict{Tuple{Int32,Int},Vector{Float64}}
     bus::EventBus
+    plan_tt::Union{Nothing,TravelTimes}
 end
 
 function WasteSystem(net::Network, bins::Vector{Bin}, trucks::Vector{Truck}; generation::WasteGeneration,
                      strategy::WasteStrategy = FixedRounds(), sectors = nothing, shares = Dict(:mixed => 1.0),
                      k_nearest::Integer = 3, update_interval::Real = 60.0, sample_interval::Real = 900.0,
-                     rng::AbstractRNG = StableRNG(0), mode::Symbol = :car, plan_period::Real = 86400.0)
+                     rng::AbstractRNG = StableRNG(0), mode::Symbol = :car, plan_period::Real = 86400.0,
+                     plan_bucket::Real = 3600.0, slack::Real = 0.0, max_wait::Real = 1800.0)
     update_interval > 0 || throw(ArgumentError("update_interval must be > 0"))
     for (i, b) in enumerate(bins)
         b.id = i
@@ -876,10 +896,11 @@ function WasteSystem(net::Network, bins::Vector{Bin}, trucks::Vector{Truck}; gen
     end
     all(t -> t.sector != 0, trucks) || throw(ArgumentError("every truck needs a sector"))
     return WasteSystem(net, bins, trucks, sectors, generation, strategy, sh, Int(k_nearest), Float64(update_interval),
-                       Float64(sample_interval), rng, mode, Float64(plan_period), false, NaN, NaN, NaN, 0.0, 0.0,
+                       Float64(sample_interval), rng, mode, Float64(plan_period), Float64(plan_bucket), Float64(slack), Float64(max_wait), false, NaN, NaN, NaN,
+                       sum(b -> b.fill, bins; init = 0.0), 0.0, 0.0,
                        Dict{Symbol,Dict{Int32,Vector{Int32}}}(), Dict{Symbol,_Grid}(), zeros(Int32, length(bins)),
                        Dict{Int32,Int32}(), Dict{Tuple{Int,Int},_Plan}(), Dict{Tuple{Int32,Int},Vector{Float64}}(),
-                       EventBus())
+                       EventBus(), nothing)
 end
 
 Base.show(io::IO, s::WasteSystem) = print(io, "WasteSystem(", length(s.bins), " bins, ", length(s.trucks), " trucks, ",
@@ -898,6 +919,7 @@ every `update_interval` seconds from now.
 function add_waste_system!(sim::QSim, sys::WasteSystem)
     sys.generation isa PresenceGeneration && subscribe!(sim.bus, sys.generation)
     sys.bus = sim.bus
+    sys.plan_tt = _truck_times(sys, sim)
     t = sim_time(sim)
     for tr in sys.trucks
         tr.vehicle = add_dynamic_vehicle!(sim, sys, tr.vehicle_type; start_link = tr.depot, start_time = t,
@@ -961,12 +983,14 @@ function _grid(sys::WasteSystem, f::Symbol)
     get!(sys.grids, f) do
         cell = 250.0
         cells = Dict{Tuple{Int,Int},Vector{Int32}}()
+        by_link = Dict{Int32,Vector{Int32}}()
         for b in sys.bins
             b.fraction == f || continue
             push!(get!(Vector{Int32}, cells, (floor(Int, b.x / cell), floor(Int, b.y / cell))), b.id)
+            push!(get!(Vector{Int32}, by_link, b.link), b.id)
         end
         ks = collect(keys(cells))
-        _Grid(cell, cells, minimum(first, ks), maximum(first, ks), minimum(last, ks), maximum(last, ks))
+        _Grid(cell, cells, by_link, minimum(first, ks), maximum(first, ks), minimum(last, ks), maximum(last, ks))
     end
 end
 
@@ -995,7 +1019,8 @@ function _bins_near(sys::WasteSystem, l::Int32, f::Symbol)
             end
         end
         sort!(found)
-        Int32[b for (_, b) in found[1:min(k, length(found))]]
+        near = Int32[b for (_, b) in found[1:min(k, length(found))]]
+        union!(near, get(g.by_link, l, Int32[]))
     end
 end
 
@@ -1004,7 +1029,7 @@ function _sample!(sys::WasteSystem, t::Float64)
     over = sum(b.overflow_kg for b in sys.bins; init = 0.0)
     in_trucks = sum(tr.load for tr in sys.trucks; init = 0.0)
     emit!(sys.bus, ControllerEvent(t, 0, :waste_sample,
-        (generated = sys.generated, in_bins = in_bins, overflowed = over, in_trucks = in_trucks,
+        (initial = sys.initial, generated = sys.generated, in_bins = in_bins, overflowed = over, in_trucks = in_trucks,
          delivered = sys.delivered, overflowing = count(b -> b.overflowing, sys.bins),
          trucks_out = count(tr -> tr.out, sys.trucks))))
     return nothing
@@ -1046,13 +1071,22 @@ function tick!(sys::WasteSystem, sim, t)
         _sample!(sys, t)
         sys.next_sample += sys.sample_interval
     end
-    _poke_trucks!(sys, sim)
+    _poke_trucks!(sys, sim, t)
     return nothing
 end
 
-function _poke_trucks!(sys::WasteSystem, sim)
+function _poke_trucks!(sys::WasteSystem, sim, t::Float64)
     for tr in sys.trucks
-        tr.on_shift && tr.doing === :parked && (!isempty(tr.route) || tr.ending) && poke!(sim, tr.vehicle)
+        tr.on_shift || continue
+        if (tr.doing === :waiting || (tr.doing === :parked && tr.load > 1e-9)) && !tr.ending
+            if t + _tail(sys, sim, tr, vehicle_link(sim, tr.vehicle), t) + sys.slack + sys.update_interval >= tr.shift_end
+                tr.ending = true
+            elseif tr.doing === :waiting && t - tr.wait_since >= sys.max_wait
+                tr.flush = true
+            end
+        end
+        (tr.doing === :parked && (!isempty(tr.route) || tr.ending) ||
+         tr.doing === :waiting && (!isempty(tr.route) || tr.ending || tr.flush)) && poke!(sim, tr.vehicle)
     end
 end
 
@@ -1150,8 +1184,7 @@ function _park!(sys::WasteSystem, sim, tr::Truck, t::Float64)
         emit!(sim.bus, ControllerEvent(t, tr.vehicle, :truck_in, (seconds = t - tr.out_since,)))
     end
     (tr.ending || !tr.on_shift) && _end_shift!(sys, sim, tr, t)
-    # Wait, not Park: poke! does not restart a parked vehicle.
-    return Wait()
+    return Park()
 end
 
 function _next_action!(sys::WasteSystem, sim, tr::Truck, t::Float64)
@@ -1167,8 +1200,9 @@ function _next_action!(sys::WasteSystem, sim, tr::Truck, t::Float64)
             bin = sys.bins[b]
             cur = vehicle_link(sim, tr.vehicle)
             done_at = t + _tt(sys, sim, cur, bin.link, t) + tr.service_s + _tail(sys, sim, tr, bin.link, t)
-            if done_at <= tr.shift_end
+            if done_at + sys.slack <= tr.shift_end
                 popfirst!(tr.route)
+                tr.flush = false
                 tr.target = b
                 sys.bin_truck[b] = tr.id
                 return _go!(sys, sim, tr, :to_bin, bin.link, t)
@@ -1176,6 +1210,16 @@ function _next_action!(sys::WasteSystem, sim, tr::Truck, t::Float64)
             emit!(sim.bus, ControllerEvent(t, tr.vehicle, :round_cut, (bins_left = length(tr.route),)))
             tr.ending = true
             _release_route!(sys, tr)
+        elseif sys.strategy isa DispatchStrategy && tr.load > 1e-9
+            # Partly loaded with nothing to do: wait for more work here, then at the depot,
+            # and unload only when full or at the end of the shift.
+            if !tr.flush
+                tr.doing === :waiting || (tr.wait_since = t)
+                tr.doing = :waiting
+                return Wait()
+            end
+            vehicle_link(sim, tr.vehicle) == tr.depot && return _park!(sys, sim, tr, t)
+            return _go!(sys, sim, tr, :to_depot, tr.depot, t)
         end
     end
     tr.load > 1e-9 && return _go!(sys, sim, tr, :to_unload, tr.unload, t)
@@ -1186,16 +1230,14 @@ end
 # --- travel time helpers --------------------------------------------------------------
 
 function _key(sys::WasteSystem, sim, t::Float64)
-    tt = travel_times(sim)
-    tt === nothing && return 0
     tp = sys.plan_period > 0 ? mod(t, sys.plan_period) : t
-    return floor(Int, tp / tt.bin)
+    return floor(Int, tp / sys.plan_bucket)
 end
 
 function _tt(sys::WasteSystem, sim, a::Int32, b::Int32, t::Float64)
     a == b && return 0.0
     r = router(sim)
-    _, tarr = _route(r, a, b, t, travel_times(sim), sys.mode, true)
+    _, tarr = _route(r, a, b, t, sys.plan_tt, sys.mode, true)
     return tarr - t
 end
 
@@ -1204,9 +1246,20 @@ function _tt_to(sys::WasteSystem, sim, a::Int32, dst::Int32, t::Float64)
     a == dst && return 0.0
     k = _key(sys, sim, t)
     d = get!(sys.to_link, (dst, k)) do
-        _travel_to(router(sim), dst, t, travel_times(sim), sys.mode)
+        _travel_to(router(sim), dst, t, sys.plan_tt, sys.mode)
     end
     return d[sys.network.links[a].to]
+end
+
+# Link times as a truck drives them: no faster than its speed cap, at least one tick.
+function _truck_times(sys::WasteSystem, sim)
+    net = sys.network
+    vmax = minimum((tr.vehicle_type.max_speed_mps for tr in sys.trucks); init = Inf)
+    tick = sim.config.tick
+    slow = Float64[max(tick, l.length_m / min(l.freespeed_mps, vmax)) for l in net.links]
+    base = travel_times(sim)
+    base === nothing && return TravelTimes(900.0, permutedims(slow), Float64[freeflow_time(l) for l in net.links])
+    return TravelTimes(base.bin, max.(base.times, permutedims(slow)), base.freeflow)
 end
 
 # From the end of link `l`: drive to unload, unload, drive to the depot.
@@ -1225,7 +1278,7 @@ function _sector_plan(sys::WasteSystem, sim, k::Int, t::Float64)
             push!(links, l)
             linkpos[l] = length(links)
         end
-        _Plan(links, travel_matrix(router(sim), links, t; travel_times = travel_times(sim), mode = sys.mode),
+        _Plan(links, travel_matrix(router(sim), links, t; travel_times = sys.plan_tt, mode = sys.mode),
               binpos, linkpos)
     end
 end
@@ -1294,49 +1347,59 @@ function _candidates(s::DispatchStrategy, sys, sec, t)
     return c
 end
 
-# Where and when a truck can take new stops, and how much it can still carry.
+# Where and when a truck can take new stops, and the kg it already carries or is about to.
 function _truck_origin(sys::WasteSystem, sim, tr::Truck, t::Float64)
     if tr.target != 0
-        b = sys.bins[tr.target]
-        return b.link, tr.capacity_kg * tr.full_fraction - tr.load - _demand(sys, tr.target, t), tr.service_s
+        return sys.bins[tr.target].link, tr.load + _demand(sys, tr.target, t), tr.service_s
     elseif tr.doing === :to_unload || tr.doing === :unload
-        return tr.unload, tr.capacity_kg * tr.full_fraction, tr.unload_s
+        return tr.unload, 0.0, tr.unload_s
     end
-    return vehicle_link(sim, tr.vehicle), tr.capacity_kg * tr.full_fraction - tr.load, 0.0
+    return vehicle_link(sim, tr.vehicle), tr.load, 0.0
 end
 
+# A truck's planned stops (plan points). Trucks unload whenever full, so a route may span
+# several loads; each load past the first costs `cycle` (to the plant, unload, and back).
 mutable struct _Route
     truck::Truck
-    origin::Int32
     c0::Vector{Float64}   # origin -> plan point
     cu::Vector{Float64}   # plan point -> unload
-    tail::Float64         # unload + unload -> depot
+    cycle::Float64
+    load0::Float64
+    per_load::Float64
     avail::Float64        # time budget for origin -> stops -> unload
-    cap::Float64
     pts::Vector{Int}
+    load::Float64
+    touched::Bool
 end
 
 function _route_for(sys::WasteSystem, sim, P::_Plan, tr::Truck, t::Float64)
-    o, cap, busy = _truck_origin(sys, sim, tr, t)
-    c0 = _travel_from(router(sim), o, P.links, t, travel_times(sim), sys.mode)
-    cu = Float64[_tt_to(sys, sim, l, tr.unload, t) for l in P.links]
-    tail = tr.unload_s + _tt_to(sys, sim, tr.unload, tr.depot, t)
-    avail = tr.shift_end - t - busy - tail
+    o, load0, busy = _truck_origin(sys, sim, tr, t)
+    c0 = _travel_from(router(sim), o, P.links, t, sys.plan_tt, sys.mode)
+    unl, dep = P.linkpos[tr.unload], P.linkpos[tr.depot]
+    cu = P.D[:, unl]
+    nb = length(P.binpos)
+    cycle = tr.unload_s + (nb == 0 ? 0.0 : sum(P.D[q, unl] + P.D[unl, q] for q in 1:nb) / nb)
+    avail = tr.shift_end - t - busy - tr.unload_s - P.D[unl, dep] - sys.slack
+    sec = sys.sectors[tr.sector]
     pts = Int[P.binpos[b] for b in tr.route]
-    return _Route(tr, o, c0, cu, tail, avail, cap, pts)
+    load = sum((_demand(sys, sec.bins[q], t) for q in pts); init = 0.0)
+    return _Route(tr, c0, cu, cycle, load0, tr.full_fraction * tr.capacity_kg, avail, pts, load, false)
 end
 
-function _route_time(R::_Route, P::_Plan, service::Float64)
+_extra_loads(R::_Route, load) = max(0, ceil(Int, (R.load0 + load) / R.per_load - 1e-9) - 1)
+
+function _route_time(R::_Route, P::_Plan)
     isempty(R.pts) && return 0.0
-    c = R.c0[R.pts[1]] + R.cu[R.pts[end]] + service * length(R.pts)
+    c = R.c0[R.pts[1]] + R.cu[R.pts[end]] + R.truck.service_s * length(R.pts) + _extra_loads(R, R.load) * R.cycle
     for k in 1:length(R.pts)-1
         c += P.D[R.pts[k], R.pts[k+1]]
     end
     return c
 end
 
-# Cheapest feasible position for plan point `p` in `R`: (Δtime, position) or (Inf, 0).
-function _best_insertion(R::_Route, P::_Plan, p::Int, service::Float64, cur::Float64)
+# Cheapest feasible position for plan point `p` in `R` (route time `cur`, plus `extra`
+# for an added unload): (Δtime, position) or (Inf, 0).
+function _best_insertion(R::_Route, P::_Plan, p::Int, cur::Float64, extra::Float64)
     best, pos = Inf, 0
     pts = R.pts
     n = length(pts)
@@ -1344,7 +1407,7 @@ function _best_insertion(R::_Route, P::_Plan, p::Int, service::Float64, cur::Flo
         into = k == 0 ? R.c0[p] : P.D[pts[k], p]
         from = k == n ? R.cu[p] : P.D[p, pts[k+1]]
         old = n == 0 ? 0.0 : k == 0 ? R.c0[pts[1]] : k == n ? R.cu[pts[n]] : P.D[pts[k], pts[k+1]]
-        Δ = into + from + service - old
+        Δ = into + from + R.truck.service_s - old + extra
         Δ < best && cur + Δ <= R.avail + 1e-9 && ((best, pos) = (Δ, k))
     end
     return best, pos
@@ -1361,7 +1424,6 @@ function _two_opt_route!(R::_Route, P::_Plan)
             M[i+1, j+1] = P.D[R.pts[i], R.pts[j]]
         end
     end
-    M[1, n+2] = 0.0
     seq = collect(1:n+2)
     two_opt!(seq, M)
     R.pts = R.pts[seq[2:end-1] .- 1]
@@ -1378,91 +1440,141 @@ function _commit!(sys::WasteSystem, sec::Sector, R::_Route)
     return nothing
 end
 
-# Insert candidate bins one by one (most urgent first) at their cheapest feasible place.
+# Cheapest insertion: repeatedly insert the candidate whose cheapest feasible place, over
+# all routes, adds the least time, until none fits (or the detour exceeds `max_detour`).
 function _insert!(routes::Vector{_Route}, P::_Plan, sys, cands, t; max_detour = Inf, used = Set{Int32}())
-    for b in cands
-        b in used && continue
-        p = P.binpos[b]
-        d = _demand(sys, b, t)
-        best, bestR, bestpos = Inf, nothing, 0
-        for R in routes
-            load = sum((_demand(sys, sys.sectors[R.truck.sector].bins[q], t) for q in R.pts); init = 0.0)
-            load + d <= R.cap + 1e-9 || continue
-            Δ, pos = _best_insertion(R, P, p, R.truck.service_s, _route_time(R, P, R.truck.service_s))
-            Δ < best && ((best, bestR, bestpos) = (Δ, R, pos))
+    isempty(routes) && return used
+    times = [_route_time(R, P) for R in routes]
+    left = Int32[b for b in cands if !(b in used)]
+    dem = Dict(b => _demand(sys, b, t) for b in left)
+    best = Dict{Int32,Tuple{Float64,Int,Int}}()
+    function best_in(b, ri)
+        R = routes[ri]
+        extra = (_extra_loads(R, R.load + dem[b]) - _extra_loads(R, R.load)) * R.cycle
+        Δ, pos = _best_insertion(R, P, P.binpos[b], times[ri], extra)
+        return (Δ, ri, pos)
+    end
+    function best_all(b)
+        bb = (Inf, 0, 0)
+        for ri in eachindex(routes)
+            c = best_in(b, ri)
+            c[1] < bb[1] && (bb = c)
         end
-        if bestR !== nothing && best <= max_detour
-            insert!(bestR.pts, bestpos + 1, p)
-            push!(used, b)
+        return bb
+    end
+    for b in left
+        best[b] = best_all(b)
+    end
+    while !isempty(left)
+        k = argmin(i -> (best[left[i]][1], i), eachindex(left))
+        b = left[k]
+        Δ, ri, pos = best[b]
+        (isfinite(Δ) && Δ <= max_detour) || break
+        R = routes[ri]
+        insert!(R.pts, pos + 1, P.binpos[b])
+        R.load += dem[b]
+        R.touched = true
+        times[ri] = _route_time(R, P)
+        push!(used, b)
+        deleteat!(left, k)
+        for c in left
+            cur = best[c]
+            if cur[2] == ri
+                best[c] = best_all(c)
+            else
+                n = best_in(c, ri)
+                n[1] < cur[1] && (best[c] = n)
+            end
         end
     end
     return used
 end
 
-function _plan_sector!(s::DispatchStrategy, sys::WasteSystem, sim, k::Int, t::Float64)
+# Trucks waiting together share the candidates: Clarke–Wright trips of one load each,
+# 2-opt'ed, then handed out most urgent first to the truck with the least work that
+# still has time for it.
+function _share_by_savings!(Rs::Vector{_Route}, P::_Plan, sys, cands, t, used)
+    R1 = Rs[1]
+    n = length(cands)
+    pts = [P.binpos[b] for b in cands]
+    M = zeros(n + 2, n + 2)
+    for i in 1:n
+        M[1, i+1] = R1.c0[pts[i]]
+        M[i+1, n+2] = R1.cu[pts[i]]
+        for j in 1:n
+            M[i+1, j+1] = P.D[pts[i], pts[j]]
+        end
+    end
+    dem = [0.0; [_demand(sys, b, t) for b in cands]; 0.0]
+    svc = R1.truck.service_s
+    trips = savings_routes(M, dem, R1.per_load - R1.load0; start = 1, finish = n + 2, max_cost = R1.avail,
+                           service = [0.0; fill(svc, n); 0.0])
+    for tp in trips
+        seq = [1; tp; n + 2]
+        two_opt!(seq, M)
+        tp .= seq[2:end-1]
+    end
+    urg(tp) = maximum(forecast_fill(sys.bins[cands[i-1]], t) for i in tp)
+    sort!(trips; by = tp -> (-urg(tp), -sum(dem[tp])))
+    times = zeros(length(Rs))
+    for tp in trips
+        order = sortperm(times)
+        for ri in order
+            R = Rs[ri]
+            old_pts, old_load = copy(R.pts), R.load
+            append!(R.pts, pts[tp .- 1])
+            R.load += sum(dem[tp])
+            tnew = _route_time(R, P)
+            if tnew <= R.avail + 1e-9
+                times[ri] = tnew
+                foreach(i -> push!(used, cands[i-1]), tp)
+                break
+            end
+            R.pts, R.load = old_pts, old_load
+        end
+    end
+    return used
+end
+
+function _plan_sector!(s::DispatchStrategy, sys::WasteSystem, sim, k::Int, t::Float64; fresh::Bool = false)
     sec = sys.sectors[k]
     trucks = [sys.trucks[i] for i in sec.trucks if sys.trucks[i].on_shift && !sys.trucks[i].ending]
     isempty(trucks) && return nothing
     cands = _candidates(s, sys, sec, t)
     isempty(cands) && return nothing
     P = _sector_plan(sys, sim, k, t)
-    free = [tr for tr in trucks if isempty(tr.route) && tr.target == 0 && tr.doing in (:parked, :idle)]
+    free = [tr for tr in trucks if isempty(tr.route) && tr.target == 0 && tr.doing in (:parked, :idle, :waiting)]
     used = Set{Int32}()
-    # Several free trucks at one place: share the candidates by Clarke–Wright savings.
     groups = Dict{Int32,Vector{Truck}}()
     for tr in free
         push!(get!(Vector{Truck}, groups, vehicle_link(sim, tr.vehicle)), tr)
     end
     routes = _Route[]
-    for (o, grp) in sort!(collect(groups); by = first)
-        R1 = _route_for(sys, sim, P, grp[1], t)
-        if length(grp) >= 2 && !isempty(cands)
-            n = length(cands)
-            M = zeros(n + 2, n + 2)
-            pts = [P.binpos[b] for b in cands]
-            for i in 1:n
-                M[1, i+1] = R1.c0[pts[i]]
-                M[i+1, n+2] = R1.cu[pts[i]]
-                for j in 1:n
-                    M[i+1, j+1] = P.D[pts[i], pts[j]]
-                end
-            end
-            dem = [0.0; [_demand(sys, b, t) for b in cands]; 0.0]
-            trips = savings_routes(M, dem, R1.cap; start = 1, finish = n + 2, max_cost = R1.avail,
-                                   service = [0.0; fill(grp[1].service_s, n); 0.0])
-            urg(tp) = maximum(forecast_fill(sys.bins[cands[i-1]], t) for i in tp)
-            sort!(trips; by = tp -> (-urg(tp), -sum(dem[tp])))
-            for (j, tr) in enumerate(grp)
-                R = j == 1 ? R1 : _route_for(sys, sim, P, tr, t)
-                if j <= length(trips) && R.cap >= sum(dem[trips[j]]) - 1e-9
-                    R.pts = [pts[i-1] for i in trips[j]]
-                    _route_time(R, P, tr.service_s) <= R.avail + 1e-9 || empty!(R.pts)
-                    foreach(i -> push!(used, cands[i-1]), isempty(R.pts) ? Int[] : trips[j])
-                end
-                push!(routes, R)
-            end
-        else
-            for (j, tr) in enumerate(grp)
-                push!(routes, j == 1 ? R1 : _route_for(sys, sim, P, tr, t))
-            end
-        end
+    for (_, grp) in sort!(collect(groups); by = first)
+        Rs = [_route_for(sys, sim, P, tr, t) for tr in grp]
+        length(Rs) >= 2 && _share_by_savings!(Rs, P, sys, cands, t, used)
+        append!(routes, Rs)
     end
-    # Free trucks without a trip yet build one by cheapest insertion; then busy trucks take the rest.
-    for R in routes
-        isempty(R.pts) || continue
-        _insert!([R], P, sys, cands, t; used)
+    append!(routes, [_route_for(sys, sim, P, tr, t) for tr in trucks if !(tr in free)])
+    if fresh
+        _insert!(routes, P, sys, cands, t; used)
+    else
+        # Mid-shift, a truck back at the depot only goes out again for bins that would
+        # overflow before the next shift; the rest go to trucks still out.
+        out = [R for R in routes if R.truck.doing !== :parked]
+        _insert!(out, P, sys, cands, t; used)
+        ns = _deadline(ThresholdDispatch(), sys, sec, t)
+        urgent = Int32[b for b in cands if !(b in used) && forecast_fill(sys.bins[b], ns) >= 1.0]
+        _insert!(routes, P, sys, urgent, t; used)
     end
-    busy = [_route_for(sys, sim, P, tr, t) for tr in trucks if !(tr in free)]
-    _insert!(busy, P, sys, cands, t; used)
-    all_routes = vcat(routes, busy)
     if s isa PredictiveDispatch
         opp = Int32[b for b in sec.bins if sys.bin_truck[b] == 0 && !(b in used) && !_resting(s, sys.bins[b], t) &&
                     forecast_fill(sys.bins[b], t) >= s.opportunistic]
         sort!(opp; by = b -> (-forecast_fill(sys.bins[b], t), b))
-        _insert!([R for R in all_routes if !isempty(R.pts)], P, sys, opp, t; max_detour = s.max_detour_s, used)
+        _insert!([R for R in routes if !isempty(R.pts)], P, sys, opp, t; max_detour = s.max_detour_s, used)
     end
-    for R in all_routes
-        _two_opt_route!(R, P)
+    for R in routes
+        R.touched && R.load0 + R.load <= R.per_load && _two_opt_route!(R, P)
         _commit!(sys, sec, R)
     end
     return nothing
@@ -1476,7 +1588,7 @@ function dispatch!(s::DispatchStrategy, sys::WasteSystem, sim, t)
 end
 
 shift_started!(s::DispatchStrategy, sys::WasteSystem, sim, trucks, t) =
-    foreach(k -> _plan_sector!(s, sys, sim, k, Float64(t)), unique(tr.sector for tr in trucks))
+    foreach(k -> _plan_sector!(s, sys, sim, k, Float64(t); fresh = true), unique(tr.sector for tr in trucks))
 
 truck_free!(s::DispatchStrategy, sys::WasteSystem, sim, tr::Truck, t) = _plan_sector!(s, sys, sim, tr.sector, Float64(t))
 
