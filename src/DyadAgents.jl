@@ -18,6 +18,7 @@ using StableRNGs: StableRNG
 using DataStructures: BinaryMinHeap, Deque
 using Graphs: Graphs, SimpleDiGraph, add_edge!, add_vertex!, nv, ne
 import CSV
+import CodecZlib
 import JSON
 import ZipFile
 

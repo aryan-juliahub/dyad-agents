@@ -210,3 +210,18 @@ end
     z = [Zone("z"; population = 10_000, jobs = 5_000, workers = 0, home_links = [1, 2, 3])]
     @test generate_freight_demand(z; rng) isa Vector{FreightDemand}
 end
+
+@testset "core: population JSON, gzip-compressed" begin
+    net = bottleneck_network()
+    pop = Population()
+    add_trips!(pop, net, 3; route = ["in", "bottleneck", "out"], departure = 100.0, headway = 10.0)
+    dir = mktempdir()
+    gz = write_population_json(joinpath(dir, "pop.json.gz"), pop, net)
+    @test read(gz)[1:2] == [0x1f, 0x8b]
+    plain = write_population_json(joinpath(dir, "pop.json"), pop, net)
+    @test read(plain)[1] == UInt8('{')
+    a, b = read_population_json(gz, net), read_population_json(plain, net)
+    @test num_persons(a) == num_persons(b) == 3
+    @test [selected_plan(p).elements[1].end_time for p in a.persons] == [100.0, 110.0, 120.0]
+    @test [selected_plan(p).elements[2].route for p in a.persons] == [selected_plan(p).elements[2].route for p in b.persons]
+end
