@@ -1,0 +1,7 @@
+Manifest.toml
+Manifest-v*.toml
+/output/
+/outputs/
+*.events.csv
+.DS_Store
+/docs/build/
