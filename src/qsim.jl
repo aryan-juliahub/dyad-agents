@@ -96,8 +96,11 @@ Model, per tick of `config.tick` seconds at time `t`:
 1. Agents whose activity ends (or whose teleported leg arrives) at or before
    `t` act: end activity → depart. Network-mode legs place the vehicle at the
    end of `route[1]`; other legs are teleported.
-2. Links with vehicles are processed in an order shuffled by `rng`. A
-   link's front vehicle may leave when its free-flow exit time has passed
+2. Nodes downstream of links with vehicles are processed in an order
+   shuffled by `rng`. At each node, in-links with vehicles take turns in a
+   random order where a link's chance to go next is proportional to its
+   outflow capacity (MATSim's merge rule), so when downstream space is
+   scarce the in-links share it by capacity. A link's front vehicle may leave when its free-flow exit time has passed
    (lane vehicles; departing vehicles wait behind them), the link's outflow
    capacity allows it (one PCE every `3600 / capacity_vph` s, carried over
    between ticks), and the next link has free storage (`used < storage`).
@@ -122,7 +125,11 @@ mutable struct QSim{R<:AbstractRNG}
     seq::Int64
     active::Vector{Int32}
     is_active::BitVector
-    work::Vector{Int32}
+    link_to::Vector{Int32}
+    node_work::Vector{Int32}
+    node_marked::BitVector
+    in_buf::Vector{Int32}
+    w_buf::Vector{Float64}
     n_on_network::Int
     n_teleporting::Int
 end
@@ -136,7 +143,8 @@ function QSim(net::Network, pop::Population; config::SimConfig = SimConfig(),
     vehicles = [SimVehicle(0, Int32[], 0, 0.0, pce(v), max_speed(v), v.type.id) for v in pop.vehicles]
     sim = QSim(net, pop, config, bus, rng, Int64(0), queues, vehicles, Agent[],
                BinaryMinHeap{Tuple{Float64,Int64,Int32}}(), Int64(0), Int32[],
-               falses(num_links(net)), Int32[], 0, 0)
+               falses(num_links(net)), Int32[l.to for l in net.links], Int32[], falses(num_nodes(net)),
+               Int32[], Float64[], 0, 0)
     for p in pop.persons
         agent = Agent(1, DONE, 0)
         push!(sim.agents, agent)
@@ -233,12 +241,19 @@ function _tick!(sim::QSim)
         _, _, p = pop!(agenda)
         _wake!(sim, p, t)
     end
-    work = sim.work
-    resize!(work, length(sim.active))
-    copyto!(work, sim.active)
-    shuffle!(sim.rng, work)
-    for l in work
-        _move_link!(sim, l, t)
+    nodes = sim.node_work
+    empty!(nodes)
+    for l in sim.active
+        n = sim.link_to[l]
+        if !sim.node_marked[n]
+            sim.node_marked[n] = true
+            push!(nodes, n)
+        end
+    end
+    shuffle!(sim.rng, nodes)
+    for n in nodes
+        sim.node_marked[n] = false
+        _move_node!(sim, n, t)
     end
     filter!(sim.active) do l
         q = sim.queues[l]
@@ -360,6 +375,36 @@ function _arrive!(sim::QSim, p::Int32, agent::Agent, plan::Plan, t::Float64)
         agent.state = AT_ACTIVITY
         _schedule_activity_end!(sim, p, act, t)
     end
+    return nothing
+end
+
+function _move_node!(sim::QSim, n::Int32, t::Float64)
+    ins, ws = sim.in_buf, sim.w_buf
+    empty!(ins)
+    empty!(ws)
+    total = 0.0
+    for l in sim.network.in_links[n]
+        sim.is_active[l] || continue
+        w = 1 / sim.queues[l].headway
+        push!(ins, l)
+        push!(ws, w)
+        total += w
+    end
+    k = length(ins)
+    while k > 1
+        u = rand(sim.rng) * total
+        i = 1
+        while i < k && u >= ws[i]
+            u -= ws[i]
+            i += 1
+        end
+        l = ins[i]
+        total -= ws[i]
+        ins[i], ws[i] = ins[k], ws[k]
+        k -= 1
+        _move_link!(sim, l, t)
+    end
+    k == 1 && _move_link!(sim, ins[1], t)
     return nothing
 end
 

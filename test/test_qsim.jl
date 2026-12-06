@@ -208,3 +208,50 @@ end
     @test count(<(200), ex) == 100
     @test all(≈(3.0), diff(ex[102:end]))
 end
+
+@testset "capacity-weighted merge" begin
+    net = Network()
+    for (name, x, y) in (("a0", -2000.0, 1000.0), ("a", -1000.0, 1000.0), ("b0", -2000.0, -1000.0),
+                         ("b", -1000.0, -1000.0), ("m", 0.0, 0.0), ("n", 75.0, 0.0), ("e", 1075.0, 0.0))
+        add_node!(net, name, x, y)
+    end
+    big = (capacity_vph = 1.0e7, lanes = 100)
+    add_link!(net, "srcA", "a0", "a"; length_m = 100, freespeed_mps = 10, big...)
+    add_link!(net, "srcB", "b0", "b"; length_m = 100, freespeed_mps = 10, big...)
+    add_link!(net, "A", "a", "m"; length_m = 1000, freespeed_mps = 10, capacity_vph = 7200, lanes = 20)
+    add_link!(net, "B", "b", "m"; length_m = 1000, freespeed_mps = 10, capacity_vph = 3600, lanes = 20)
+    add_link!(net, "bn", "m", "n"; length_m = 75, freespeed_mps = 10, capacity_vph = 900)
+    add_link!(net, "out", "n", "e"; length_m = 1000, freespeed_mps = 10, big...)
+    pop = Population()
+    add_trips!(pop, net, 2000; route = ["srcA", "A", "bn", "out"], prefix = "a")
+    add_trips!(pop, net, 2000; route = ["srcB", "B", "bn", "out"], prefix = "b")
+    A, B, bn = link_id(net, "A"), link_id(net, "B"), link_id(net, "bn")
+    sim = QSim(net, pop; config = SimConfig(; stuck_time = Inf), rng = StableRNG(5))
+    entered_from = Int32[]
+    subscribe!(sim.bus, e -> e isa LinkLeave && e.link in (A, B) && push!(entered_from, e.link))
+    run!(sim)
+    # While both approaches are queued, each bottleneck slot goes to A with
+    # probability 7200 / (7200 + 3600).
+    first_n = entered_from[1:2400]
+    share_A = count(==(A), first_n) / length(first_n)
+    @test abs(share_A - 2 / 3) <= 0.03
+    @test length(entered_from) == 4000
+end
+
+@testset "teleport time from beeline distance" begin
+    net = bottleneck_network()
+    l_in, l_out = link_id(net, "in"), link_id(net, "out")
+    pop = Population()
+    add_person!(pop, "w"; plans = [Plan([Activity(:home, l_in; x = 0.0, y = 0.0, end_time = 100.0), Leg(:walk),
+                                         Activity(:work, l_out; x = 300.0, y = 400.0, max_duration = 60.0),
+                                         Leg(:bike), Activity(:home, l_in; x = 0.0, y = 0.0)])])
+    for bf in (1.3, 1.0)
+        sim = QSim(net, pop; config = SimConfig(; beeline_factor = bf))
+        log = subscribe!(sim.bus, EventLog())
+        run!(sim)
+        arr = [e.time for e in log.events if e isa PersonArrival]
+        walk_t = 500 * bf / 1.34
+        @test 0 <= arr[1] - (100.0 + walk_t) < TICK
+        @test 0 <= arr[2] - (arr[1] + 60.0 + 500 * bf / 4.17) < TICK + 1e-9
+    end
+end
