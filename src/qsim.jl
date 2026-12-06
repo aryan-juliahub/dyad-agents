@@ -1,6 +1,7 @@
 export SimConfig, QSim, run!, step!, sim_time, is_finished
 export agents_en_route, link_vehicle_count, link_occupancy, link_storage, set_link_capacity!
 export agent_state, AT_ACTIVITY, DRIVING, TELEPORTING, DONE, ABORTED
+export set_departure_handler!, handle_departure!, resume_plan!
 
 """
     SimConfig(; kwargs...)
@@ -172,6 +173,7 @@ mutable struct QSim{R<:AbstractRNG}
     tickers::Vector{Ticker}
     router::Union{Nothing,Router}
     travel_times::Union{Nothing,TravelTimes}
+    departure_handlers::Dict{Symbol,Any}
 end
 
 function QSim(net::Network, pop::Population; config::SimConfig = SimConfig(),
@@ -186,7 +188,7 @@ function QSim(net::Network, pop::Population; config::SimConfig = SimConfig(),
     sim = QSim(net, pop, config, bus, rng, Int64(0), queues, vehicles, Agent[],
                BinaryMinHeap{Tuple{Float64,Int64,Int32}}(), Int64(0), Int32[],
                falses(num_links(net)), Int32[l.to for l in net.links], Int32[], falses(num_nodes(net)),
-               Int32[], Float64[], 0, 0, DynVehicle[], Ticker[], router, travel_times)
+               Int32[], Float64[], 0, 0, DynVehicle[], Ticker[], router, travel_times, Dict{Symbol,Any}())
     for p in pop.persons
         agent = Agent(1, DONE, 0)
         push!(sim.agents, agent)
@@ -374,6 +376,8 @@ function _depart!(sim::QSim, p::Int32, agent::Agent, plan::Plan, t::Float64)
     if !(leg.mode in sim.config.network_modes)
         agent.state = TELEPORTING
         sim.n_teleporting += 1
+        h = get(sim.departure_handlers, leg.mode, nothing)
+        h === nothing || return handle_departure!(h, sim, p, agent.elem, t)
         _schedule!(sim, t + _teleport_time(sim, leg, from, plan.elements[agent.elem+1]::Activity), p)
         return nothing
     end
@@ -395,6 +399,42 @@ function _depart!(sim::QSim, p::Int32, agent::Agent, plan::Plan, t::Float64)
     else
         _enter_traffic!(sim, v, veh, route[1])
     end
+    return nothing
+end
+
+"""
+    set_departure_handler!(sim, mode, handler)
+
+Hand legs of the teleported `mode` to `handler` instead of teleporting them:
+at departure the simulation calls [`handle_departure!`](@ref)`(handler, sim,
+person, leg_index, t)`, and the handler ends the leg with [`resume_plan!`](@ref).
+"""
+function set_departure_handler!(sim::QSim, mode::Symbol, handler)
+    mode in sim.config.network_modes && throw(ArgumentError("$mode is a network mode; only teleported modes can be handed off"))
+    sim.departure_handlers[mode] = handler
+    return handler
+end
+
+"""
+    handle_departure!(handler, sim, person, leg_index, t)
+
+Called when `person` starts leg `selected_plan(person).elements[leg_index]`
+of a mode registered with [`set_departure_handler!`](@ref). The person counts
+as teleporting until the handler calls [`resume_plan!`](@ref).
+"""
+function handle_departure! end
+
+"""
+    resume_plan!(sim, person, t)
+
+End the handed-off leg of `person` at time `t` (normally `sim_time(sim)`):
+the person arrives at the next activity's link and continues the plan.
+"""
+function resume_plan!(sim::QSim, p::Integer, t::Real)
+    agent = sim.agents[p]
+    agent.state == TELEPORTING || throw(ArgumentError("person $p is not on a handed-off leg"))
+    sim.n_teleporting -= 1
+    _arrive!(sim, Int32(p), agent, selected_plan(sim.population.persons[p]), Float64(t))
     return nothing
 end
 
