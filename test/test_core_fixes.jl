@@ -28,7 +28,31 @@ function DyadAgents.on_idle(c::SelfPoker, sim, veh, t)
 end
 DyadAgents.on_stop_end(c::SelfPoker, sim, veh, tag, t) = push!(c.stop_ends, t)
 
+# Pokes itself on arrival, then parks.
+mutable struct ArrivePoker <: VehicleController
+    to::Vector{Any}
+    idle_times::Vector{Float64}
+end
+DyadAgents.on_arrival(c::ArrivePoker, sim, veh, link, t) = poke!(sim, veh)
+function DyadAgents.on_idle(c::ArrivePoker, sim, veh, t)
+    push!(c.idle_times, t)
+    return isempty(c.to) ? Park() : DriveTo(popfirst!(c.to))
+end
+
 @testset "core: self-poke from on_idle" begin
+    @testset "a poke from on_arrival does not undo the Park that follows" begin
+        sim = QSim(cf_ring(), Population())
+        c = ArrivePoker(Any["r3"], Float64[])
+        v = add_dynamic_vehicle!(sim, c, DEFAULT_CAR; start_link = "r1", start_time = 0.0)
+        run!(sim; until = 400)
+        @test vehicle_state(sim, v) == :parked
+        @test c.idle_times == [0.0, 150.0]
+        push!(c.to, "r1")                                  # a poke wakes a parked vehicle
+        poke!(sim, v)
+        run!(sim; until = 800)
+        @test c.idle_times == [0.0, 150.0, 400.0, 550.0]   # r4 + r1 = 150 s
+        @test vehicle_state(sim, v) == :parked
+    end
     @testset "later pokes still wake the vehicle" begin
         net = cf_ring()
         sim = QSim(net, Population())

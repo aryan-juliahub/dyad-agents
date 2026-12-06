@@ -318,6 +318,7 @@ function _dyn_wake!(sim::QSim, k::Integer, t::Float64, seq::Integer)
         emit!(sim.bus, VehicleDepartsStop(t, d.vehicle, d.link, d.tag))
         on_stop_end(d.controller, sim, d.vehicle, d.tag, t)
     elseif d.state === :idle || d.state === :parked
+        d.state = :idle
         d.wake_pending = false
     else
         return nothing
@@ -347,7 +348,7 @@ function _dyn_next_task!(sim::QSim, d::DynVehicle, t::Float64)
         finally
             d.in_idle = false
         end
-        task === nothing || task isa Wait || (d.wake_pending = false)
+        task === nothing || task isa Wait || (d.wake_pending = false; d.wake_seq = 0)
         if task === nothing || task isa Wait
             return nothing
         elseif task isa Park
